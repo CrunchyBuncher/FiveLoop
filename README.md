@@ -3,6 +3,8 @@
 A five-track looper plugin (VST3) for trying out the BOSS RC-505 mkII workflow inside FL Studio or Ableton.
 Personal project, not affiliated with BOSS/Roland.
 
+![FiveLoop running in FL Studio](docs/fiveloop.jpg)
+
 ## Install
 
 Run `install.ps1` (Windows asks for permission), then in FL Studio: Options > Manage plugins > Find installed plugins.
