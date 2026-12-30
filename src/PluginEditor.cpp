@@ -8,7 +8,8 @@ using juce::String;
 namespace
 {
 const Colour kRed (0xffff3b46), kGreen (0xff3dffa0), kYellow (0xffffd23d), kPink (0xffe08cff), kBlue (0xff4d8dff),
-             kPanel (0xff0b0c0e), kSilver (0xffc4c9d2), kOff (0xff3a3e46), kInk (0xffe9edf5);
+             kPanel (0xff182c35), kSilver (0xffd9d0bd), kOff (0xff45606a), kInk (0xfff3ead8),
+             kBrass (0xffd9a55b), kMuted (0xffa4b5b5), kWell (0xff0e1b21), kEdge (0xff3b5661), kLcd (0xff1c1710), kLcdInk (0xffffc46b);
 
 juce::Font face (float size, bool bold = true) { return juce::Font (juce::FontOptions ("Arial", size, bold ? juce::Font::bold : juce::Font::plain)); }
 juce::Font lcdFace (float size) { return juce::Font (juce::FontOptions ("Consolas", size, juce::Font::bold)); }
@@ -387,22 +388,22 @@ String LooperEditor::getTooltip()
 void LooperEditor::knob (juce::Graphics& g, Rectangle<float> r, float v, bool pointer) const
 {
     g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (r.expanded (5).translated (0, 4));
-    g.setGradientFill ({ Colour (0xff34373d), r.getX(), r.getY(), Colour (0xff08090a), r.getX(), r.getBottom(), false });
+    g.setGradientFill ({ Colour (0xff4d6a75), r.getX(), r.getY(), Colour (0xff101f26), r.getX(), r.getBottom(), false });
     g.fillEllipse (r);
     const auto c = r.getCentre(); const float R = r.getWidth() / 2;
-    g.setColour (Colour (0xff050506));
+    g.setColour (Colour (0xff0c181d));
     for (int i = 0; i < 40; ++i)
     {
         const float a = (float) i * juce::MathConstants<float>::twoPi / 40;
         g.drawLine ({ c.getPointOnCircumference (R * 0.88f, a), c.getPointOnCircumference (R, a) }, 1.6f);
     }
     auto in = r.reduced (R * 0.17f);
-    g.setGradientFill ({ Colour (0xff2a2c31), in.getX(), in.getY(), Colour (0xff121316), in.getRight(), in.getBottom(), false });
+    g.setGradientFill ({ Colour (0xff36525d), in.getX(), in.getY(), Colour (0xff1b3039), in.getRight(), in.getBottom(), false });
     g.fillEllipse (in);
     if (pointer)
     {
         const float a = (v - 0.5f) * 5.0f;
-        g.setColour (juce::Colours::white);
+        g.setColour (kBrass.brighter (0.25f));
         g.drawLine ({ c.getPointOnCircumference (R * 0.56f, a), c.getPointOnCircumference (R * 0.8f, a) }, juce::jmax (2.5f, R * 0.06f));
     }
 }
@@ -419,9 +420,9 @@ void LooperEditor::pill (juce::Graphics& g, const Control& c, String text, Colou
 {
     auto r = c.r.reduced (5); if (isPressed (c.id, c.n)) r = r.reduced (1.5f);
     juce::Path p; p.addRoundedRectangle (r, r.getHeight() / 2);
-    g.setColour (lit ? col.withAlpha (0.10f).overlaidWith (Colour (0x22000000)) : Colour (0xff101114)); g.fillPath (p);
+    g.setColour (lit ? col.withAlpha (0.10f).overlaidWith (Colour (0x22000000)) : kWell); g.fillPath (p);
     glow (g, p, col, 4.5f, lit);
-    g.setColour (lit ? col.brighter (0.5f) : Colour (0xff9197a3));
+    g.setColour (lit ? col.brighter (0.5f) : kMuted);
     const auto lines = juce::StringArray::fromLines (text);
     g.setFont (face (lines.size() > 1 ? 12.5f : 16.0f));
     const float h = 12.5f; float y = r.getCentreY() - h * (float) lines.size() / 2;
@@ -432,29 +433,29 @@ void LooperEditor::round (juce::Graphics& g, const Control& c, Colour col, bool 
 {
     auto r = c.r.reduced (6); if (isPressed (c.id, c.n)) r = r.reduced (1.5f);
     juce::Path p; p.addEllipse (r);
-    g.setGradientFill ({ Colour (0xff1c1e22), r.getX(), r.getY(), Colour (0xff0a0b0c), r.getX(), r.getBottom(), false }); g.fillPath (p);
+    g.setGradientFill ({ Colour (0xff213a44), r.getX(), r.getY(), Colour (0xff0f1e25), r.getX(), r.getBottom(), false }); g.fillPath (p);
     glow (g, p, col, r.getWidth() > 60 ? 6.0f : 4.0f, lit);
 }
 
 void LooperEditor::drawStatic (juce::Graphics& g) const
 {
-    g.fillAll (Colour (0xff1d2026));
+    g.fillAll (Colour (0xff0d181d));
     Rectangle<float> top (13, 12, 1647, 640), low (77, 365, 1519, 547);
-    g.setGradientFill ({ Colour (0xff17191d), 0, 12, kPanel, 0, 380, false }); g.fillRoundedRectangle (top, 18);
-    g.setColour (Colour (0xff3b4048)); g.drawRoundedRectangle (top, 18, 2);
-    g.setGradientFill ({ Colour (0xff121316), 0, 365, Colour (0xff060607), 0, 912, false }); g.fillRoundedRectangle (low, 18);
-    g.setColour (Colour (0xff33373e)); g.drawRoundedRectangle (low, 18, 1.5f);
-    g.setColour (Colour (0xffa9aeb8)); g.fillRect (34.0f, 351.0f, 1602.0f, 9.0f);
+    g.setGradientFill ({ Colour (0xff27434f), 0, 12, kPanel, 0, 380, false }); g.fillRoundedRectangle (top, 18);
+    g.setColour (kEdge); g.drawRoundedRectangle (top, 18, 2);
+    g.setGradientFill ({ Colour (0xff1c323c), 0, 365, Colour (0xff12222a), 0, 912, false }); g.fillRoundedRectangle (low, 18);
+    g.setColour (kEdge); g.drawRoundedRectangle (low, 18, 1.5f);
+    g.setColour (kBrass.darker (0.25f)); g.fillRect (34.0f, 351.0f, 1602.0f, 9.0f);
     for (int i = 1; i < 5; ++i)
     {
-        g.setColour (juce::Colours::black); g.fillRect (77.0f + 303.8f * (float) i - 5, 366.0f, 9.0f, 545.0f);
-        g.setColour (Colour (0xff2b2e34)); g.fillRect (77.0f + 303.8f * (float) i - 6, 366.0f, 1.5f, 545.0f);
+        g.setColour (Colour (0xff0d181d)); g.fillRect (77.0f + 303.8f * (float) i - 5, 366.0f, 9.0f, 545.0f);
+        g.setColour (kEdge); g.fillRect (77.0f + 303.8f * (float) i - 6, 366.0f, 1.5f, 545.0f);
     }
 
-    // red header band
-    g.setColour (Colour (0xffd8232a)); g.fillRect (166.0f, 60.0f, 1338.0f, 3.0f);
+    // header band
+    g.setColour (kBrass); g.fillRect (166.0f, 60.0f, 1338.0f, 3.0f);
     juce::Path band; band.startNewSubPath (540, 60); band.lineTo (1140, 60); band.lineTo (1090, 84); band.lineTo (590, 84); band.closeSubPath(); g.fillPath (band);
-    g.setColour (kPanel); g.setFont (face (20)); g.drawText ("5-TRACK LOOPER", Rectangle<float> (590, 61, 500, 22), juce::Justification::centred);
+    g.setColour (kWell); g.setFont (face (20)); g.drawText ("5-TRACK LOOPER", Rectangle<float> (590, 61, 500, 22), juce::Justification::centred);
     g.setColour (kInk); g.setFont (juce::Font (juce::FontOptions ("Arial", 27, juce::Font::bold | juce::Font::italic)));
     g.drawText ("FiveLoop", Rectangle<float> (256, 74, 220, 32), juce::Justification::left);
 
@@ -462,8 +463,8 @@ void LooperEditor::drawStatic (juce::Graphics& g) const
     auto tag = [&] (String s, float x, float y) { g.setColour (kSilver); g.drawRoundedRectangle (centred (x, y, 56, 20), 10, 1.5f); text (s, x, y, 13); };
     tag ("EDIT", 316, 149); text ("(FX BANK: HOLD)", 316, 168, 11);
     tag ("EDIT", 1353, 149); text ("(FX BANK: HOLD)", 1353, 168, 11);
-    text ("INPUT FX", 297, 247, 19, Colour (0xffe8343b)); text ("TRACK FX", 1375, 247, 19, Colour (0xffe8343b));
-    g.setColour (Colour (0xffd8232a)); g.fillRect (166.0f, 258.0f, 178.0f, 2.5f); g.fillRect (1326.0f, 258.0f, 178.0f, 2.5f);
+    text ("INPUT FX", 297, 247, 19, kBrass); text ("TRACK FX", 1375, 247, 19, kBrass);
+    g.setColour (kBrass); g.fillRect (166.0f, 258.0f, 178.0f, 2.5f); g.fillRect (1326.0f, 258.0f, 178.0f, 2.5f);
 
     for (auto& [s, y] : { std::pair<const char*, float> { "MENU", 134.0f }, { "LOOP", 204.0f } })
     { g.setColour (kSilver); g.drawRoundedRectangle (centred (604, y, 100, 42), 21, 1.5f); text (s, 590, y, 14); }
@@ -471,14 +472,14 @@ void LooperEditor::drawStatic (juce::Graphics& g) const
     text (String::fromUTF8 ("\xe2\x97\x80"), 1035, 175, 13); text (String::fromUTF8 ("\xe2\x96\xb6"), 1118, 175, 13);
     text ("OUTPUT", 1172, 82, 12.5f); text ("LEVEL", 1172, 96, 12.5f);
     tag ("EDIT", 1258, 204); text ("RHYTHM", 1240, 247, 17);
-    for (int i = 0; i < 4; ++i) text (String (i + 1), 682 + 102.6f * (float) i, 261, 11, Colour (0xff8a909c));
+    for (int i = 0; i < 4; ++i) text (String (i + 1), 682 + 102.6f * (float) i, 261, 11, kMuted);
 
     for (float x : { 159.0f, 1510.0f })
     {
         g.setColour (kSilver); juce::Path a; a.addCentredArc (x, 158, 98, 98, 0, x < 800 ? 0.35f : 3.5f, x < 800 ? 2.8f : 5.9f, true); g.strokePath (a, juce::PathStrokeType (3));
     }
 
-    g.setColour (kSilver); g.fillRoundedRectangle (684, 92, 300, 160, 5);
+    g.setColour (kEdge); g.fillRoundedRectangle (684, 92, 300, 160, 5);
 
     for (int t = 0; t < kTracks; ++t)
     {
@@ -486,22 +487,22 @@ void LooperEditor::drawStatic (juce::Graphics& g) const
         text ("CLEAR: HOLD", x + 167, 558, 11);
         g.setColour (kInk); g.setFont (juce::Font (juce::FontOptions ("Arial", 34, juce::Font::bold | juce::Font::italic)));
         g.drawText (String (t + 1), centred (x + 128, 682, 40, 40), juce::Justification::centred);
-        g.setColour (Colour (0xff15171a)); g.fillRect (centred (x + 304, 524, 94, 262));
-        g.setColour (Colour (0xff2b2e34)); g.drawRect (centred (x + 304, 524, 94, 262), 1.5f);
-        g.setColour (juce::Colours::black); g.fillRect (centred (x + 304, 524, 16, 220));
-        g.setColour (Colour (0xff4a4f59));
+        g.setColour (Colour (0xff152830)); g.fillRect (centred (x + 304, 524, 94, 262));
+        g.setColour (kEdge); g.drawRect (centred (x + 304, 524, 94, 262), 1.5f);
+        g.setColour (Colour (0xff091318)); g.fillRect (centred (x + 304, 524, 16, 220));
+        g.setColour (kMuted.withAlpha (0.55f));
         for (int i = 0; i <= 10; ++i) { const float y = 424.0f + 20.0f * (float) i; g.fillRect (x + 264, y, i % 5 ? 8.0f : 14.0f, 1.5f); }
         auto r = centred (x + 233, 783, 224, 224);
-        g.setGradientFill ({ Colour (0xff1b1d21), r.getX(), r.getY(), Colour (0xff050506), r.getX(), r.getBottom(), false }); g.fillEllipse (r);
-        g.setColour (Colour (0xff3b4048)); g.drawEllipse (r, 2);
+        g.setGradientFill ({ Colour (0xff22404b), r.getX(), r.getY(), Colour (0xff0d1b21), r.getX(), r.getBottom(), false }); g.fillEllipse (r);
+        g.setColour (kEdge); g.drawEllipse (r, 2);
     }
 }
 
 void LooperEditor::drawLcd (juce::Graphics& g) const
 {
     Rectangle<float> r (692, 100, 284, 144);
-    g.setGradientFill ({ Colour (0xff2a2fa6), r.getX(), r.getY(), Colour (0xff1a1d78), r.getX(), r.getBottom(), false }); g.fillRect (r);
-    const Colour ink (0xffeef2ff);
+    g.setGradientFill ({ kLcd.brighter (0.08f), r.getX(), r.getY(), kLcd, r.getX(), r.getBottom(), false }); g.fillRect (r);
+    const Colour ink = kLcdInk;
     auto text = [&] (String s, float x, float y, float w, float h, float size, juce::Justification j, float alpha = 1.0f)
     { g.setColour (ink.withAlpha (alpha)); g.setFont (lcdFace (size)); g.drawText (s, Rectangle<float> (x, y, w, h), j, false); };
     const auto L = juce::Justification::centredLeft, R = juce::Justification::centredRight, C = juce::Justification::centred;
@@ -526,7 +527,7 @@ void LooperEditor::drawLcd (juce::Graphics& g) const
             const int m = s.measures;
             text (st == State::Empty ? "" : m > 0 ? String (m) + " BAR" : String (s.seconds.load(), 1) + "s", x, 156, 52, 16, 12.5f, L);
         }
-        if (undoMode) { g.setColour (ink); g.fillRect (697.0f, 175.0f, 274.0f, 18.0f); g.setColour (Colour (0xff1f238a)); g.setFont (lcdFace (13)); g.drawText ("UNDO/REDO: PRESS A TRACK", Rectangle<float> (697, 175, 274, 18), C); }
+        if (undoMode) { g.setColour (ink); g.fillRect (697.0f, 175.0f, 274.0f, 18.0f); g.setColour (kLcd); g.setFont (lcdFace (13)); g.drawText ("UNDO/REDO: PRESS A TRACK", Rectangle<float> (697, 175, 274, 18), C); }
         else if (engine.rhythmOn || host || engine.anyActive)
         {
             const int beats = juce::jlimit (1, 16, host ? 4 : set.geti (G_BEAT) + 2);
@@ -562,7 +563,7 @@ void LooperEditor::drawLcd (juce::Graphics& g) const
     if (juce::Time::getMillisecondCounterHiRes() < noteUntil)
     {
         auto b = r.withSizeKeepingCentre (262, 44);
-        g.setColour (ink); g.fillRect (b); g.setColour (Colour (0xff1f238a)); g.setFont (lcdFace (16)); g.drawText (note, b, C, false);
+        g.setColour (ink); g.fillRect (b); g.setColour (kLcd); g.setFont (lcdFace (16)); g.drawText (note, b, C, false);
     }
 }
 
@@ -604,9 +605,9 @@ void LooperEditor::paint (juce::Graphics& g)
                 const bool lit = bankMode[s] ? b == t : on;
                 const auto col = bankMode[s] ? kBlue : target ? kPink : kRed;
                 round (g, c, col, lit);
-                g.setColour (lit ? col.brighter (0.6f) : target ? kPink.withAlpha (0.7f) : Colour (0xff9197a3)); g.setFont (face (20));
+                g.setColour (lit ? col.brighter (0.6f) : target ? kPink.withAlpha (0.7f) : kMuted); g.setFont (face (20));
                 g.drawText (String::charToString ("ABCD"[t]), c.r, juce::Justification::centred);
-                g.setColour (Colour (0xff8a909c)); g.setFont (face (10));
+                g.setColour (kMuted); g.setFont (face (10));
                 g.drawText (String (descs()[(size_t) fxId (s, b, t, F_TYPE)].choices[(size_t) set.geti (fxId (s, b, t, F_TYPE))]), centred (c.r.getCentreX(), 335, 76, 12), juce::Justification::centred);
                 break;
             }
@@ -644,8 +645,8 @@ void LooperEditor::paint (juce::Graphics& g)
                 g.setColour (kGreen.withAlpha (0.75f)); g.fillRect (cx - 3, 630 - 206 * m, 6.0f, 206 * m);
                 auto cap = centred (cx, y, 80, 28);
                 g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (cap.translated (0, 6), 4);
-                g.setGradientFill ({ Colour (0xff3a3d44), cap.getX(), cap.getY(), Colour (0xff0d0e10), cap.getX(), cap.getBottom(), false }); g.fillRoundedRectangle (cap, 4);
-                g.setColour (juce::Colours::white); g.fillRect (centred (cx, y, 80, 5));
+                g.setGradientFill ({ Colour (0xfff0e6d2), cap.getX(), cap.getY(), Colour (0xffb5a88f), cap.getX(), cap.getBottom(), false }); g.fillRoundedRectangle (cap, 4);
+                g.setColour (kWell); g.fillRect (centred (cx, y, 80, 4));
                 break;
             }
 
@@ -669,11 +670,11 @@ void LooperEditor::paint (juce::Graphics& g)
                     juce::Path a; a.addCentredArc (cc.x, cc.y, 90, 90, 0, a0, a1, true);
                     if (on) { g.setColour (active.withAlpha (0.13f)); g.strokePath (a, juce::PathStrokeType (24)); }
                     const bool dim = st == State::Stopped || st == State::PlayWait;
-                    g.setColour (on ? (dim ? kOff.brighter (0.4f) : active.withMultipliedBrightness (0.75f + 0.25f * juce::jmin (1.0f, s.level.load() * 3))) : Colour (0xff23262b));
+                    g.setColour (on ? (dim ? kOff.brighter (0.4f) : active.withMultipliedBrightness (0.75f + 0.25f * juce::jmin (1.0f, s.level.load() * 3))) : Colour (0xff2a4550));
                     g.strokePath (a, juce::PathStrokeType (13));
                 }
                 round (g, c, col, lit);
-                g.setColour (lit ? col.brighter (0.5f) : Colour (0xff9197a3));
+                g.setColour (lit ? col.brighter (0.5f) : kMuted);
                 juce::Path p; p.addTriangle (cc.x - 41, cc.y - 13, cc.x - 41, cc.y + 13, cc.x - 11, cc.y); g.fillPath (p);
                 g.drawLine (cc.x - 8, cc.y + 14, cc.x + 9, cc.y - 14, 4); g.fillEllipse (cc.x + 14, cc.y - 12, 25, 25);
                 break;
