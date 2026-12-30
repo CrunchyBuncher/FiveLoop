@@ -1,0 +1,61 @@
+#pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "engine/LooperEngine.h"
+
+class LooperProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    LooperProcessor();
+    ~LooperProcessor() override { stopTimer(); }
+
+    void prepareToPlay (double rate, int block) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "FiveLoop"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    // Loops keep sounding without input, so tell the host never to put the plugin to sleep.
+    double getTailLengthSeconds() const override { return std::numeric_limits<double>::infinity(); }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    // UI helpers (message thread)
+    void selectFx (int section, int slot);      // makes a slot the target of the big knob
+    void syncFxKnob (int section);
+    bool tapTempo();                            // false when the tempo cannot be changed right now
+    juce::RangedAudioParameter& param (const juce::String& id) { return *params.getParameter (id); }
+
+    looper::Settings settings;
+    looper::LooperEngine engine { settings };
+    juce::AudioProcessorValueTreeState params;
+
+private:
+    void timerCallback() override { engine.refill(); }
+
+    struct Trigger { std::atomic<float>* value; looper::Cmd cmd; int track; bool last; };
+    std::vector<Trigger> triggers;
+    std::atomic<bool> resync { true };
+    std::atomic<float>* faders[looper::kTracks] {};
+    std::atomic<float>* output = nullptr;
+    std::atomic<float>* fxKnob[2] {};
+    float lastKnob[2] { -1, -1 };
+    looper::HostInfo host;
+
+    struct Saved { unsigned rev = ~0u; juce::MemoryBlock audio; float scale = 1; int length = 0; double rate = 0; };
+    Saved saved[looper::kTracks];
+    std::mutex stateMutex;
+    juce::Array<double> taps;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LooperProcessor)
+};

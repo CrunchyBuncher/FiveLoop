@@ -1,0 +1,683 @@
+#include "PluginEditor.h"
+
+using namespace looper;
+using juce::Colour;
+using juce::Rectangle;
+using juce::String;
+
+namespace
+{
+const Colour kRed (0xffff3b46), kGreen (0xff3dffa0), kYellow (0xffffd23d), kPink (0xffe08cff), kBlue (0xff4d8dff),
+             kPanel (0xff0b0c0e), kSilver (0xffc4c9d2), kOff (0xff3a3e46), kInk (0xffe9edf5);
+
+juce::Font face (float size, bool bold = true) { return juce::Font (juce::FontOptions ("Arial", size, bold ? juce::Font::bold : juce::Font::plain)); }
+juce::Font lcdFace (float size) { return juce::Font (juce::FontOptions ("Consolas", size, juce::Font::bold)); }
+Rectangle<float> centred (float x, float y, float w, float h) { return { x - w / 2, y - h / 2, w, h }; }
+constexpr double kClearHold = 2000.0;      // ms, as on the hardware
+const char kKeys[] = "12345QWERT0ZX";      // rec/play, stop, all, undo mode, rhythm
+}
+
+LooperEditor::LooperEditor (LooperProcessor& p) : AudioProcessorEditor (p), proc (p), set (p.settings), engine (p.engine)
+{
+    auto add = [this] (Id id, int n, float x, float y, float w, float h) { controls.push_back ({ id, n, centred (x, y, w, h) }); };
+    add (Id::InKnob, 0, 159, 158, 150, 150);
+    add (Id::TrKnob, 0, 1510, 158, 150, 150);
+    add (Id::InEdit, 0, 317, 205, 48, 48);
+    add (Id::TrEdit, 0, 1353, 205, 48, 48);
+    for (int i = 0; i < 4; ++i)
+    {
+        add (Id::InFx, i, 90 + 75.5f * (float) i, 301, 54, 54);
+        add (Id::TrFx, i, 1352 + 76.0f * (float) i, 301, 54, 54);
+        add (Id::Knob, i, 682 + 102.6f * (float) i, 306, 76, 76);
+    }
+    add (Id::Menu, 0, 633, 134, 40, 40);   add (Id::Loop, 0, 633, 204, 40, 40);
+    add (Id::Exit, 0, 1035, 133, 40, 40);  add (Id::Enter, 0, 1118, 133, 40, 40);
+    add (Id::Left, 0, 1035, 204, 40, 40);  add (Id::Right, 0, 1118, 204, 40, 40);
+    add (Id::Output, 0, 1240, 114, 80, 80); add (Id::RhyEdit, 0, 1210, 204, 40, 40);
+    add (Id::All, 0, 429, 301, 92, 48);    add (Id::Undo, 0, 552, 301, 92, 48);
+    add (Id::Tap, 0, 1118, 301, 92, 48);   add (Id::Rhythm, 0, 1240, 301, 92, 48);
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const float x = 300.0f * (float) t;
+        add (Id::FxBtn, t, x + 168, 429, 92, 48);
+        add (Id::TrackBtn, t, x + 168, 505, 92, 48);
+        add (Id::Stop, t, x + 167, 618, 88, 88);
+        add (Id::Fader, t, x + 304, 524, 92, 260);
+        add (Id::Play, t, x + 233, 783, 130, 130);
+    }
+    setOpaque (true);
+    setWantsKeyboardFocus (true);
+    setResizable (true, true);
+    getConstrainer()->setFixedAspectRatio (1680.0 / 930.0);
+    setResizeLimits (840, 465, 2520, 1395);
+    setSize (1176, 651);
+    startTimerHz (30);
+}
+
+//============================================================================== pages
+void LooperEditor::show (Page p, int which) { page = p; pageArg = which; sub = 0; }
+
+std::vector<int> LooperEditor::pageIds() const
+{
+    switch (page)
+    {
+        case Page::Track:
+        {
+            std::vector<int> v;
+            for (int s : { T_MEASURE, T_SYNC, T_SYNCMODE, T_DUB, T_PAN, T_PLAYLEVEL, T_START, T_STOP, T_REVERSE, T_ONESHOT, T_PLAYMODE, T_FX }) v.push_back (trackId (pageArg, s));
+            return v;
+        }
+        case Page::Loop:   return { G_RECACTION, G_QUANTIZE, G_AUTOREC, G_SENS, G_FADEIN, G_FADEOUT };
+        case Page::Menu:   return { G_SYNCSRC, G_FOLLOW, G_LATENCY, G_THRU, G_INMODE, G_TRMODE };
+        case Page::Rhythm: return { G_RHYPATTERN, G_RHYLEVEL, G_BEAT, G_TEMPO };
+        case Page::Mixer:  return { G_INGAIN, G_RHYLEVEL, G_THRU, G_LATENCY };
+        case Page::Fx:
+        {
+            const int s = pageArg, b = set.geti (s ? G_TRBANK : G_INBANK), i = set.geti (s ? G_TRTARGET : G_INTARGET);
+            return { fxId (s, b, i, F_TYPE), fxId (s, b, i, F_P1), fxId (s, b, i, F_P2), fxId (s, b, i, F_P3) };
+        }
+        case Page::Home: break;
+    }
+    return { G_TEMPO, G_RHYLEVEL, G_INGAIN, G_QUANTIZE };
+}
+
+std::vector<int> LooperEditor::visibleIds() const
+{
+    auto v = pageIds();
+    const int from = sub * 4;
+    return { v.begin() + juce::jmin (from, (int) v.size()), v.begin() + juce::jmin (from + 4, (int) v.size()) };
+}
+
+String LooperEditor::label (int id) const
+{
+    if (id == G_INMODE) return "IN FX";
+    if (id == G_TRMODE) return "TRACK FX";
+    if (id >= G_FXBASE)
+    {
+        const int f = (id - G_FXBASE) % F_COUNT;
+        if (f >= F_P1) return fxParamNames (set.geti (id - f + F_TYPE))[f - F_P1];
+    }
+    return String (descs()[(size_t) id].label);
+}
+
+String LooperEditor::valueText (int id) const
+{
+    const auto& d = descs()[(size_t) id];
+    const float v = set.get (id);
+    if (id == G_TEMPO) return String (engine.bpmNow.load(), 1);
+    if (! d.choices.empty()) return String (d.choices[(size_t) set.geti (id)]);
+    if (id < kTracks * T_COUNT && id % T_COUNT == T_PAN) return v == 0 ? String ("CENTER") : (v < 0 ? "L" : "R") + String ((int) std::abs (v));
+    if (id >= G_FXBASE && (id - G_FXBASE) % F_COUNT == F_P1)
+    {
+        const int type = set.geti (id - F_P1 + F_TYPE);
+        if (type == FX_SLICER || type == FX_DELAY || type == FX_REPEAT) return noteName (noteIndex (v));
+        if (type == FX_TRANSPOSE) { const int s = juce::roundToInt (v * 0.24f) - 12; return (s > 0 ? "+" : "") + String (s); }
+        if (type == FX_LPF || type == FX_HPF) { const double hz = 20.0 * std::pow (1000.0, v * 0.01); return hz < 1000 ? String ((int) hz) + "Hz" : String (hz / 1000, 1) + "k"; }
+    }
+    return String (juce::roundToInt (v)) + String (d.unit);
+}
+
+String LooperEditor::title() const
+{
+    switch (page)
+    {
+        case Page::Track:  return "TRACK " + String (pageArg + 1);
+        case Page::Loop:   return "LOOP: REC/PLAY";
+        case Page::Menu:   return "MENU: SYSTEM";
+        case Page::Rhythm: return "RHYTHM";
+        case Page::Mixer:  return "MIXER";
+        case Page::Fx:
+        {
+            const int s = pageArg;
+            return String (s ? "TRACK FX " : "INPUT FX ") + "ABCD"[set.geti (s ? G_TRBANK : G_INBANK)] + "-" + "ABCD"[set.geti (s ? G_TRTARGET : G_INTARGET)];
+        }
+        case Page::Home: break;
+    }
+    return {};
+}
+
+//============================================================================== input
+const LooperEditor::Control* LooperEditor::hit (juce::Point<float> p) const
+{
+    for (auto& c : controls) if (c.r.contains (p)) return &c;
+    return nullptr;
+}
+
+juce::AudioProcessorParameter* LooperEditor::paramFor (const Control& c) const
+{
+    switch (c.id)
+    {
+        case Id::Fader:  return &proc.param ("level" + String (c.n + 1));
+        case Id::Output: return &proc.param ("output");
+        case Id::InKnob: return &proc.param ("infx");
+        case Id::TrKnob: return &proc.param ("trfx");
+        default: return nullptr;
+    }
+}
+
+bool LooperEditor::isPressed (Id id, int n) const
+{
+    for (auto& p : presses) if (p.control >= 0 && controls[(size_t) p.control].id == id && controls[(size_t) p.control].n == n) return true;
+    return false;
+}
+
+void LooperEditor::press (const Control& c, bool right)
+{
+    switch (c.id)
+    {
+        case Id::Play: engine.post (undoMode ? Cmd::Undo : Cmd::Play, c.n); break;
+        case Id::Stop: engine.post (Cmd::Stop, c.n); break;
+        case Id::FxBtn: set.toggle (trackId (c.n, T_FX)); break;
+        case Id::TrackBtn: show (Page::Track, c.n); break;
+        case Id::All: engine.post (Cmd::AllStartStop); break;
+        case Id::Undo: undoMode = ! undoMode; break;
+        case Id::Rhythm: engine.post (Cmd::Rhythm); break;
+        case Id::RhyEdit: show (Page::Rhythm); break;
+        case Id::Tap:
+            if (! proc.tapTempo()) message (engine.tempoLocked ? "TEMPO LOCKED BY LOOPS" : "TEMPO COMES FROM DAW");
+            break;
+        case Id::Menu: show (Page::Menu); break;
+        case Id::Loop: show (Page::Loop); break;
+        case Id::Exit: show (Page::Home); break;
+        case Id::Enter: show (Page::Mixer); break;
+        case Id::Left: sub = juce::jmax (0, sub - 1); break;
+        case Id::Right: sub = juce::jmin (((int) pageIds().size() - 1) / 4, sub + 1); break;
+        case Id::InEdit: case Id::TrEdit:
+        {
+            const int s = c.id == Id::TrEdit;
+            if (bankMode[s]) bankMode[s] = false; else show (Page::Fx, s);
+            break;
+        }
+        case Id::InFx: case Id::TrFx:
+        {
+            const int s = c.id == Id::TrFx;
+            const int bankId = s ? G_TRBANK : G_INBANK;
+            if (bankMode[s]) { set.set (bankId, (float) c.n); proc.syncFxKnob (s); break; }
+            if (right) { proc.selectFx (s, c.n); show (Page::Fx, s); break; }
+            const int b = set.geti (bankId), id = fxId (s, b, c.n, F_ON);
+            const bool on = ! set.on (id);
+            if (on && set.geti (s ? G_TRMODE : G_INMODE) == 0) for (int i = 0; i < kSlots; ++i) set.set (fxId (s, b, i, F_ON), 0);
+            set.set (id, on ? 1.0f : 0.0f);
+            if (on) proc.selectFx (s, c.n);
+            break;
+        }
+        default: break;
+    }
+}
+
+void LooperEditor::turn (const Control& c, float px, float& carry, bool fine)
+{
+    if (auto* p = paramFor (c))
+    {
+        const float range = (c.id == Id::Fader ? 200.0f : 260.0f) * (fine ? 5.0f : 1.0f);
+        p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, p->getValue() + px / range));
+        return;
+    }
+    if (c.id != Id::Knob) return;
+    const auto ids = visibleIds();
+    if (c.n >= (int) ids.size()) return;
+    const int id = ids[(size_t) c.n];
+    if (id == G_TEMPO && (engine.tempoLocked || set.geti (G_SYNCSRC) == 1)) { message (engine.tempoLocked ? "TEMPO LOCKED BY LOOPS" : "TEMPO COMES FROM DAW"); return; }
+    const auto& d = descs()[(size_t) id];
+    const bool coarse = ! d.choices.empty();
+    const float unit = coarse ? 1.0f : (id == G_TEMPO ? (fine ? 0.1f : 1.0f) : d.step);
+    const float perStep = coarse ? 22.0f : (fine ? 12.0f : 2.2f);
+    carry += px;
+    const int steps = (int) (carry / perStep);
+    if (steps == 0) return;
+    carry -= (float) steps * perStep;
+    set.set (id, set.get (id) + (float) steps * unit);
+    if (id >= G_FXBASE)
+    {
+        const int f = (id - G_FXBASE) % F_COUNT;
+        if (f == F_P1) proc.syncFxKnob (pageArg);
+    }
+}
+
+void LooperEditor::mouseDown (const juce::MouseEvent& e)
+{
+    grabKeyboardFocus();
+    const auto pos = e.position / scale();
+    auto* c = hit (pos);
+    const auto i = (size_t) juce::jlimit (0, 9, e.source.getIndex());
+    if (! c) return;
+    presses[i] = { (int) (c - controls.data()), pos.y, 0, juce::Time::getMillisecondCounterHiRes(), false };
+    if (auto* p = paramFor (*c)) p->beginChangeGesture();
+    press (*c, e.mods.isRightButtonDown());
+    repaint();
+}
+
+void LooperEditor::mouseDrag (const juce::MouseEvent& e)
+{
+    auto& p = presses[(size_t) juce::jlimit (0, 9, e.source.getIndex())];
+    if (p.control < 0) return;
+    const float y = e.position.y / scale();
+    turn (controls[(size_t) p.control], p.lastY - y, p.carry, e.mods.isShiftDown());
+    p.lastY = y;
+}
+
+void LooperEditor::mouseUp (const juce::MouseEvent& e)
+{
+    auto& p = presses[(size_t) juce::jlimit (0, 9, e.source.getIndex())];
+    if (p.control >= 0) if (auto* q = paramFor (controls[(size_t) p.control])) q->endChangeGesture();
+    p.control = -1;
+    repaint();
+}
+
+void LooperEditor::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    auto* c = hit (e.position / scale());
+    if (! c) return;
+    if (auto* p = paramFor (*c)) { p->setValueNotifyingHost (p->getDefaultValue()); return; }
+    const auto ids = visibleIds();
+    if (c->id == Id::Knob && c->n < (int) ids.size()) set.set (ids[(size_t) c->n], descs()[(size_t) ids[(size_t) c->n]].def);
+}
+
+void LooperEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    auto* c = hit (e.position / scale());
+    if (! c) return;
+    float carry = 0;
+    const bool stepped = c->id == Id::Knob && c->n < (int) visibleIds().size() && ! descs()[(size_t) visibleIds()[(size_t) c->n]].choices.empty();
+    const float px = stepped ? (w.deltaY > 0 ? 22.5f : w.deltaY < 0 ? -22.5f : 0.0f) : w.deltaY * 50.0f;
+    if (auto* p = paramFor (*c)) p->beginChangeGesture();
+    turn (*c, px, carry, e.mods.isShiftDown());
+    if (auto* p = paramFor (*c)) p->endChangeGesture();
+}
+
+bool LooperEditor::keyPressed (const juce::KeyPress& k)
+{
+    if (k.getModifiers().isCtrlDown() || k.getModifiers().isAltDown()) return false;
+    const auto c = (char) juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
+    return c != 0 && std::strchr (kKeys, c) != nullptr;    // the action itself happens in keyStateChanged, without key repeat
+}
+
+bool LooperEditor::keyStateChanged (bool)
+{
+    const auto mods = juce::ModifierKeys::getCurrentModifiers();
+    bool used = false;
+    for (int i = 0; i < (int) keys.size(); ++i)
+    {
+        const bool down = juce::KeyPress::isKeyCurrentlyDown (kKeys[i]);
+        const bool was = std::exchange (keys[(size_t) i], down);
+        if (down == was) continue;
+        used = true;
+        if (! down || mods.isCtrlDown() || mods.isAltDown()) { if (i >= 5 && i < 10) clearKeyTime[i - 5] = 0; continue; }
+        if (i < 5) engine.post (undoMode ? Cmd::Undo : Cmd::Play, i);
+        else if (i < 10) { engine.post (Cmd::Stop, i - 5); clearKeyTime[i - 5] = juce::Time::getMillisecondCounterHiRes(); }
+        else if (i == 10) engine.post (Cmd::AllStartStop);
+        else if (i == 11) undoMode = ! undoMode;
+        else engine.post (Cmd::Rhythm);
+    }
+    return used;
+}
+
+void LooperEditor::timerCallback()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    for (auto& p : presses)
+    {
+        if (p.control < 0 || p.held) continue;
+        const auto& c = controls[(size_t) p.control];
+        if (c.id == Id::Stop && now - p.time > kClearHold) { p.held = true; engine.post (Cmd::Clear, c.n); message ("TRACK " + String (c.n + 1) + " CLEARED"); }
+        if ((c.id == Id::InEdit || c.id == Id::TrEdit) && now - p.time > 700) { p.held = true; bankMode[c.id == Id::TrEdit] = true; message ("PRESS A-D TO PICK BANK"); }
+    }
+    for (int t = 0; t < kTracks; ++t)
+        if (clearKeyTime[t] > 0 && now - clearKeyTime[t] > kClearHold) { clearKeyTime[t] = 0; engine.post (Cmd::Clear, t); message ("TRACK " + String (t + 1) + " CLEARED"); }
+    ++frame;
+    blink = (frame / 8) % 2 == 0; fastBlink = (frame / 3) % 2 == 0;
+
+    // Repaint everything only when a light, knob or page changed; otherwise just the parts that move.
+    juce::uint64 h = 1469598103934665603ull;
+    auto mix = [&h] (juce::uint64 v) { h = (h ^ v) * 1099511628211ull; };
+    auto mixF = [&mix] (float v) { mix ((juce::uint64) (juce::int64) std::lround (v * 1000.0f)); };
+    for (int i = 0; i < kSettings; ++i) mixF (set.get (i));
+    bool pending = false, holding = false;
+    for (auto& st : engine.status) { mix ((juce::uint64) st.state.load()); mix (st.canUndo); mix (st.canRedo); mix (st.content); mix (st.pending); pending = pending || st.pending; }
+    if (pending) { mix (blink); mix (fastBlink); }
+    for (auto& c : controls) if (auto* q = paramFor (c)) mixF (q->getValue());
+    for (auto& p : presses) { mix ((juce::uint64) (p.control + 1)); holding = holding || (p.control >= 0 && controls[(size_t) p.control].id == Id::Stop && ! p.held); }
+    mix ((juce::uint64) page); mix ((juce::uint64) pageArg); mix ((juce::uint64) sub);
+    mix (undoMode); mix (bankMode[0]); mix (bankMode[1]); mix (engine.rhythmOn); mix (engine.anyActive);
+    if (h != lastLook || holding) { lastLook = h; repaint(); return; }
+
+    auto area = [this] (Rectangle<float> r) { repaint ((r * scale()).getSmallestIntegerContainer().expanded (1)); };
+    if (frame % 2 == 0) { area ({ 690, 98, 288, 148 }); area (centred (1118, 301, 112, 68)); }
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto& st = engine.status[t];
+        if ((State) st.state.load() == State::Empty && st.level.load() < 0.001f) continue;
+        area (centred (233 + 300.0f * (float) t, 783, 208, 208));
+        area (centred (304 + 300.0f * (float) t, 524, 12, 216));
+    }
+}
+
+String LooperEditor::getTooltip()
+{
+    auto* c = hit (getMouseXYRelative().toFloat() / scale());
+    if (! c) return {};
+    const auto n = c->n + 1;
+    switch (c->id)
+    {
+        case Id::Play: return undoMode ? "Undo / redo track " + String (n) + "  (green = undo, red = redo)" : "Record > play > overdub  (key " + String (n) + ")";
+        case Id::Stop: return "Stop. Hold 2 seconds to clear the track  (key " + String::charToString (kKeys[4 + n]) + ")";
+        case Id::TrackBtn: return "Track " + String (n) + " settings";
+        case Id::FxBtn: return "Send this track through the FX (on/off)";
+        case Id::Fader: return "Track volume. Double-click to reset";
+        case Id::InFx: case Id::TrFx: return "FX on/off. Right-click to edit";
+        case Id::InEdit: case Id::TrEdit: return "Edit the selected FX. Hold, then press A-D to change bank";
+        case Id::InKnob: case Id::TrKnob: return "Controls the selected (pink) FX";
+        case Id::Output: return "Output level";
+        case Id::Undo: return "Undo mode: then press a track's play button  (key Z)";
+        case Id::All: return "Start or stop all tracks  (key 0)";
+        case Id::Tap: return "Tap tempo (when CLOCK is INTERNAL)";
+        case Id::Rhythm: return "Built-in rhythm on/off  (key X)";
+        case Id::RhyEdit: return "Rhythm settings";
+        case Id::Menu: return "System: DAW clock, latency compensation, input thru";
+        case Id::Loop: return "Recording: rec action, quantize, auto rec, fades";
+        case Id::Exit: return "Back to the main screen";
+        case Id::Enter: return "Mixer";
+        case Id::Left: case Id::Right: return "Previous / next page";
+        case Id::Knob: return "Drag up/down. Changes the value shown above it on the screen. Shift = fine";
+    }
+    return {};
+}
+
+//============================================================================== drawing
+void LooperEditor::knob (juce::Graphics& g, Rectangle<float> r, float v, bool pointer) const
+{
+    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (r.expanded (5).translated (0, 4));
+    g.setGradientFill ({ Colour (0xff34373d), r.getX(), r.getY(), Colour (0xff08090a), r.getX(), r.getBottom(), false });
+    g.fillEllipse (r);
+    const auto c = r.getCentre(); const float R = r.getWidth() / 2;
+    g.setColour (Colour (0xff050506));
+    for (int i = 0; i < 40; ++i)
+    {
+        const float a = (float) i * juce::MathConstants<float>::twoPi / 40;
+        g.drawLine ({ c.getPointOnCircumference (R * 0.88f, a), c.getPointOnCircumference (R, a) }, 1.6f);
+    }
+    auto in = r.reduced (R * 0.17f);
+    g.setGradientFill ({ Colour (0xff2a2c31), in.getX(), in.getY(), Colour (0xff121316), in.getRight(), in.getBottom(), false });
+    g.fillEllipse (in);
+    if (pointer)
+    {
+        const float a = (v - 0.5f) * 5.0f;
+        g.setColour (juce::Colours::white);
+        g.drawLine ({ c.getPointOnCircumference (R * 0.56f, a), c.getPointOnCircumference (R * 0.8f, a) }, juce::jmax (2.5f, R * 0.06f));
+    }
+}
+
+static void glow (juce::Graphics& g, const juce::Path& p, Colour c, float w, bool lit)
+{
+    if (lit)
+        for (float e : { 14.0f, 9.0f, 5.0f }) { g.setColour (c.withAlpha (0.10f)); g.strokePath (p, juce::PathStrokeType (w + e)); }
+    g.setColour (lit ? c.brighter (0.35f) : kOff);
+    g.strokePath (p, juce::PathStrokeType (w));
+}
+
+void LooperEditor::pill (juce::Graphics& g, const Control& c, String text, Colour col, bool lit) const
+{
+    auto r = c.r.reduced (5); if (isPressed (c.id, c.n)) r = r.reduced (1.5f);
+    juce::Path p; p.addRoundedRectangle (r, r.getHeight() / 2);
+    g.setColour (lit ? col.withAlpha (0.10f).overlaidWith (Colour (0x22000000)) : Colour (0xff101114)); g.fillPath (p);
+    glow (g, p, col, 4.5f, lit);
+    g.setColour (lit ? col.brighter (0.5f) : Colour (0xff9197a3));
+    const auto lines = juce::StringArray::fromLines (text);
+    g.setFont (face (lines.size() > 1 ? 12.5f : 16.0f));
+    const float h = 12.5f; float y = r.getCentreY() - h * (float) lines.size() / 2;
+    for (auto& l : lines) { g.drawText (l, Rectangle<float> (r.getX(), lines.size() > 1 ? y : r.getY(), r.getWidth(), lines.size() > 1 ? h : r.getHeight()), juce::Justification::centred, false); y += h; }
+}
+
+void LooperEditor::round (juce::Graphics& g, const Control& c, Colour col, bool lit) const
+{
+    auto r = c.r.reduced (6); if (isPressed (c.id, c.n)) r = r.reduced (1.5f);
+    juce::Path p; p.addEllipse (r);
+    g.setGradientFill ({ Colour (0xff1c1e22), r.getX(), r.getY(), Colour (0xff0a0b0c), r.getX(), r.getBottom(), false }); g.fillPath (p);
+    glow (g, p, col, r.getWidth() > 60 ? 6.0f : 4.0f, lit);
+}
+
+void LooperEditor::drawStatic (juce::Graphics& g) const
+{
+    g.fillAll (Colour (0xff1d2026));
+    Rectangle<float> top (13, 12, 1647, 640), low (77, 365, 1519, 547);
+    g.setGradientFill ({ Colour (0xff17191d), 0, 12, kPanel, 0, 380, false }); g.fillRoundedRectangle (top, 18);
+    g.setColour (Colour (0xff3b4048)); g.drawRoundedRectangle (top, 18, 2);
+    g.setGradientFill ({ Colour (0xff121316), 0, 365, Colour (0xff060607), 0, 912, false }); g.fillRoundedRectangle (low, 18);
+    g.setColour (Colour (0xff33373e)); g.drawRoundedRectangle (low, 18, 1.5f);
+    g.setColour (Colour (0xffa9aeb8)); g.fillRect (34.0f, 351.0f, 1602.0f, 9.0f);
+    for (int i = 1; i < 5; ++i)
+    {
+        g.setColour (juce::Colours::black); g.fillRect (77.0f + 303.8f * (float) i - 5, 366.0f, 9.0f, 545.0f);
+        g.setColour (Colour (0xff2b2e34)); g.fillRect (77.0f + 303.8f * (float) i - 6, 366.0f, 1.5f, 545.0f);
+    }
+
+    // red header band
+    g.setColour (Colour (0xffd8232a)); g.fillRect (166.0f, 60.0f, 1338.0f, 3.0f);
+    juce::Path band; band.startNewSubPath (540, 60); band.lineTo (1140, 60); band.lineTo (1090, 84); band.lineTo (590, 84); band.closeSubPath(); g.fillPath (band);
+    g.setColour (kPanel); g.setFont (face (20)); g.drawText ("5-TRACK LOOPER", Rectangle<float> (590, 61, 500, 22), juce::Justification::centred);
+    g.setColour (kInk); g.setFont (juce::Font (juce::FontOptions ("Arial", 27, juce::Font::bold | juce::Font::italic)));
+    g.drawText ("FiveLoop", Rectangle<float> (256, 74, 220, 32), juce::Justification::left);
+
+    auto text = [&] (String s, float x, float y, float size, Colour c = kInk) { g.setColour (c); g.setFont (face (size)); g.drawText (s, centred (x, y, 220, size + 6), juce::Justification::centred); };
+    auto tag = [&] (String s, float x, float y) { g.setColour (kSilver); g.drawRoundedRectangle (centred (x, y, 56, 20), 10, 1.5f); text (s, x, y, 13); };
+    tag ("EDIT", 316, 149); text ("(FX BANK: HOLD)", 316, 168, 11);
+    tag ("EDIT", 1353, 149); text ("(FX BANK: HOLD)", 1353, 168, 11);
+    text ("INPUT FX", 297, 247, 19, Colour (0xffe8343b)); text ("TRACK FX", 1375, 247, 19, Colour (0xffe8343b));
+    g.setColour (Colour (0xffd8232a)); g.fillRect (166.0f, 258.0f, 178.0f, 2.5f); g.fillRect (1326.0f, 258.0f, 178.0f, 2.5f);
+
+    for (auto& [s, y] : { std::pair<const char*, float> { "MENU", 134.0f }, { "LOOP", 204.0f } })
+    { g.setColour (kSilver); g.drawRoundedRectangle (centred (604, y, 100, 42), 21, 1.5f); text (s, 590, y, 14); }
+    text ("EXIT", 1035, 106, 13); text ("ENTER", 1118, 106, 13);
+    text (String::fromUTF8 ("\xe2\x97\x80"), 1035, 175, 13); text (String::fromUTF8 ("\xe2\x96\xb6"), 1118, 175, 13);
+    text ("OUTPUT", 1172, 82, 12.5f); text ("LEVEL", 1172, 96, 12.5f);
+    tag ("EDIT", 1258, 204); text ("RHYTHM", 1240, 247, 17);
+    for (int i = 0; i < 4; ++i) text (String (i + 1), 682 + 102.6f * (float) i, 261, 11, Colour (0xff8a909c));
+
+    for (float x : { 159.0f, 1510.0f })
+    {
+        g.setColour (kSilver); juce::Path a; a.addCentredArc (x, 158, 98, 98, 0, x < 800 ? 0.35f : 3.5f, x < 800 ? 2.8f : 5.9f, true); g.strokePath (a, juce::PathStrokeType (3));
+    }
+
+    g.setColour (kSilver); g.fillRoundedRectangle (684, 92, 300, 160, 5);
+
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const float x = 300.0f * (float) t;
+        text ("CLEAR: HOLD", x + 167, 558, 11);
+        g.setColour (kInk); g.setFont (juce::Font (juce::FontOptions ("Arial", 34, juce::Font::bold | juce::Font::italic)));
+        g.drawText (String (t + 1), centred (x + 128, 682, 40, 40), juce::Justification::centred);
+        g.setColour (Colour (0xff15171a)); g.fillRect (centred (x + 304, 524, 94, 262));
+        g.setColour (Colour (0xff2b2e34)); g.drawRect (centred (x + 304, 524, 94, 262), 1.5f);
+        g.setColour (juce::Colours::black); g.fillRect (centred (x + 304, 524, 16, 220));
+        g.setColour (Colour (0xff4a4f59));
+        for (int i = 0; i <= 10; ++i) { const float y = 424.0f + 20.0f * (float) i; g.fillRect (x + 264, y, i % 5 ? 8.0f : 14.0f, 1.5f); }
+        auto r = centred (x + 233, 783, 224, 224);
+        g.setGradientFill ({ Colour (0xff1b1d21), r.getX(), r.getY(), Colour (0xff050506), r.getX(), r.getBottom(), false }); g.fillEllipse (r);
+        g.setColour (Colour (0xff3b4048)); g.drawEllipse (r, 2);
+    }
+}
+
+void LooperEditor::drawLcd (juce::Graphics& g) const
+{
+    Rectangle<float> r (692, 100, 284, 144);
+    g.setGradientFill ({ Colour (0xff2a2fa6), r.getX(), r.getY(), Colour (0xff1a1d78), r.getX(), r.getBottom(), false }); g.fillRect (r);
+    const Colour ink (0xffeef2ff);
+    auto text = [&] (String s, float x, float y, float w, float h, float size, juce::Justification j, float alpha = 1.0f)
+    { g.setColour (ink.withAlpha (alpha)); g.setFont (lcdFace (size)); g.drawText (s, Rectangle<float> (x, y, w, h), j, false); };
+    const auto L = juce::Justification::centredLeft, R = juce::Justification::centredRight, C = juce::Justification::centred;
+
+    const bool home = page == Page::Home;
+    if (home)
+    {
+        const bool host = engine.hostClock;
+        text (engine.tempoMismatch ? "DAW TEMPO CHANGED" : host ? "DAW" : engine.tempoLocked ? "LOOP" : set.geti (G_SYNCSRC) == 1 ? "DAW STOP" : "INT", 698, 102, 170, 18, 14, L);
+        text (String::fromUTF8 ("\xe2\x99\xa9=") + String (engine.bpmNow.load(), 1), 870, 102, 100, 18, 14, R);
+        for (int t = 0; t < kTracks; ++t)
+        {
+            auto& s = engine.status[t];
+            const float x = 697.0f + 55.4f * (float) t;
+            const auto st = (State) s.state.load();
+            static const char* names[] = { "--", "WAIT", "REC", "PLAY", "DUB", "STOP", "WAIT" };
+            text (String (t + 1), x, 121, 14, 18, 15, L);
+            text (names[(int) st], x + 13, 121, 40, 18, 13, L, st == State::Empty ? 0.45f : 1.0f);
+            Rectangle<float> bar (x, 142, 50, 12);
+            g.setColour (ink.withAlpha (0.8f)); g.drawRect (bar, 1.2f);
+            if (st != State::Empty) g.fillRect (bar.reduced (2).withWidth (46.0f * juce::jlimit (0.0f, 1.0f, s.pos.load())));
+            const int m = s.measures;
+            text (st == State::Empty ? "" : m > 0 ? String (m) + " BAR" : String (s.seconds.load(), 1) + "s", x, 156, 52, 16, 12.5f, L);
+        }
+        if (undoMode) { g.setColour (ink); g.fillRect (697.0f, 175.0f, 274.0f, 18.0f); g.setColour (Colour (0xff1f238a)); g.setFont (lcdFace (13)); g.drawText ("UNDO/REDO: PRESS A TRACK", Rectangle<float> (697, 175, 274, 18), C); }
+        else if (engine.rhythmOn || host || engine.anyActive)
+        {
+            const int beats = juce::jlimit (1, 16, host ? 4 : set.geti (G_BEAT) + 2);
+            for (int i = 0; i < beats; ++i) { Rectangle<float> d (697.0f + 17.0f * (float) i, 179, 11, 11); g.setColour (ink); if (i == (int) engine.beatNow.load()) g.fillRect (d); else g.drawRect (d, 1.2f); }
+        }
+    }
+    else
+    {
+        text (title(), 698, 103, 230, 22, 17, L);
+        const int pages = ((int) pageIds().size() + 3) / 4;
+        if (pages > 1) text (String (sub + 1) + "/" + String (pages), 920, 103, 50, 22, 15, R);
+        g.setColour (ink.withAlpha (0.6f)); g.fillRect (697.0f, 127.0f, 274.0f, 1.5f);
+    }
+
+    const auto ids = visibleIds();
+    for (int i = 0; i < (int) ids.size(); ++i)
+    {
+        const float x = 694.0f + 70.0f * (float) i;
+        const int id = ids[(size_t) i];
+        text (label (id), x, home ? 197.0f : 140.0f, 70, 18, 12.5f, C, 0.85f);
+        const auto v = valueText (id);
+        text (v, x, home ? 214.0f : 162.0f, 70, 26, v.length() > 8 ? 12.0f : v.length() > 6 ? 14.0f : 18.0f, C);
+        const auto& d = descs()[(size_t) id];
+        if (! home)
+        {
+            Rectangle<float> bar (x + 8, 200, 54, 9);
+            g.setColour (ink.withAlpha (0.7f)); g.drawRect (bar, 1.0f);
+            g.fillRect (bar.reduced (2).withWidth (50.0f * (set.get (id) - d.min) / juce::jmax (0.001f, d.max - d.min)));
+        }
+    }
+    if (! home) text ("EXIT: BACK", 698, 222, 200, 18, 12, L, 0.6f);
+
+    if (juce::Time::getMillisecondCounterHiRes() < noteUntil)
+    {
+        auto b = r.withSizeKeepingCentre (262, 44);
+        g.setColour (ink); g.fillRect (b); g.setColour (Colour (0xff1f238a)); g.setFont (lcdFace (16)); g.drawText (note, b, C, false);
+    }
+}
+
+void LooperEditor::paint (juce::Graphics& g)
+{
+    const float px = (float) g.getInternalContext().getPhysicalPixelScaleFactor();
+    const int w = juce::roundToInt ((float) getWidth() * px), h = juce::roundToInt ((float) getHeight() * px);
+    if (background.getWidth() != w || background.getHeight() != h)
+    {
+        background = juce::Image (juce::Image::RGB, juce::jmax (1, w), juce::jmax (1, h), false);
+        juce::Graphics b (background);
+        b.addTransform (juce::AffineTransform::scale ((float) w / 1680.0f));
+        drawStatic (b);
+    }
+    g.drawImage (background, getLocalBounds().toFloat());
+    g.addTransform (juce::AffineTransform::scale (scale()));
+    if (g.clipRegionIntersects ({ 690, 98, 288, 148 })) drawLcd (g);
+
+    for (auto& c : controls)
+    {
+        const int t = c.n;
+        if (! g.clipRegionIntersects (c.r.expanded (c.id == Id::Play ? 40.0f : 16.0f).getSmallestIntegerContainer())) continue;
+        switch (c.id)
+        {
+            case Id::InKnob: case Id::TrKnob: knob (g, c.r.reduced (10), paramFor (c)->getValue(), true); break;
+            case Id::Output: knob (g, c.r.reduced (7), paramFor (c)->getValue(), true); break;
+            case Id::Knob:
+            {
+                const auto ids = visibleIds();
+                const bool used = t < (int) ids.size();
+                const auto& d = descs()[(size_t) (used ? ids[(size_t) t] : 0)];
+                knob (g, c.r.reduced (5), used ? (set.get (ids[(size_t) t]) - d.min) / juce::jmax (0.001f, d.max - d.min) : 0, used);
+                break;
+            }
+            case Id::InFx: case Id::TrFx:
+            {
+                const int s = c.id == Id::TrFx, b = set.geti (s ? G_TRBANK : G_INBANK);
+                const bool on = set.on (fxId (s, b, t, F_ON)), target = set.geti (s ? G_TRTARGET : G_INTARGET) == t;
+                const bool lit = bankMode[s] ? b == t : on;
+                const auto col = bankMode[s] ? kBlue : target ? kPink : kRed;
+                round (g, c, col, lit);
+                g.setColour (lit ? col.brighter (0.6f) : target ? kPink.withAlpha (0.7f) : Colour (0xff9197a3)); g.setFont (face (20));
+                g.drawText (String::charToString ("ABCD"[t]), c.r, juce::Justification::centred);
+                g.setColour (Colour (0xff8a909c)); g.setFont (face (10));
+                g.drawText (String (descs()[(size_t) fxId (s, b, t, F_TYPE)].choices[(size_t) set.geti (fxId (s, b, t, F_TYPE))]), centred (c.r.getCentreX(), 335, 76, 12), juce::Justification::centred);
+                break;
+            }
+            case Id::InEdit: case Id::TrEdit: round (g, c, kSilver, page == Page::Fx && pageArg == (c.id == Id::TrEdit)); break;
+            case Id::Menu: round (g, c, kSilver, page == Page::Menu); break;
+            case Id::Loop: round (g, c, kSilver, page == Page::Loop); break;
+            case Id::RhyEdit: round (g, c, kSilver, page == Page::Rhythm); break;
+            case Id::Enter: round (g, c, kSilver, page == Page::Mixer); break;
+            case Id::Exit: case Id::Left: case Id::Right: round (g, c, kSilver, false); break;
+            case Id::All: pill (g, c, "ALL\nSTART/STOP", kGreen, engine.anyActive); break;
+            case Id::Undo: pill (g, c, "UNDO/\nREDO", kSilver, undoMode); break;
+            case Id::Tap: pill (g, c, "TAP\nTEMPO", kGreen, engine.beatNow.load() - std::floor (engine.beatNow.load()) < 0.2f); break;
+            case Id::Rhythm: pill (g, c, "START/\nSTOP", kSilver, engine.rhythmOn); break;
+            case Id::FxBtn: pill (g, c, "FX", kRed, set.on (trackId (t, T_FX))); break;
+            case Id::TrackBtn: pill (g, c, "TRACK", kGreen, engine.status[t].content); break;
+
+            case Id::Stop:
+            {
+                round (g, c, kSilver, true);
+                g.setColour (kSilver); g.fillRect (c.r.withSizeKeepingCentre (19, 19));
+                for (auto& p : presses)             // progress of hold-to-clear
+                    if (p.control >= 0 && ! p.held && &controls[(size_t) p.control] == &c)
+                    {
+                        const float f = (float) juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - p.time) / kClearHold);
+                        juce::Path a; a.addCentredArc (c.r.getCentreX(), c.r.getCentreY(), 38, 38, 0, 0, f * juce::MathConstants<float>::twoPi, true);
+                        g.setColour (kRed); g.strokePath (a, juce::PathStrokeType (6));
+                    }
+                break;
+            }
+
+            case Id::Fader:
+            {
+                const float v = paramFor (c)->getValue(), y = 624.0f - 200.0f * v, cx = c.r.getCentreX();
+                const float m = juce::jlimit (0.0f, 1.0f, std::sqrt (engine.status[t].level.load()));
+                g.setColour (kGreen.withAlpha (0.75f)); g.fillRect (cx - 3, 630 - 206 * m, 6.0f, 206 * m);
+                auto cap = centred (cx, y, 80, 28);
+                g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (cap.translated (0, 6), 4);
+                g.setGradientFill ({ Colour (0xff3a3d44), cap.getX(), cap.getY(), Colour (0xff0d0e10), cap.getX(), cap.getBottom(), false }); g.fillRoundedRectangle (cap, 4);
+                g.setColour (juce::Colours::white); g.fillRect (centred (cx, y, 80, 5));
+                break;
+            }
+
+            case Id::Play:
+            {
+                auto& s = engine.status[t];
+                const auto st = (State) s.state.load();
+                const auto active = st == State::Recording || st == State::Armed ? kRed : st == State::Overdub ? kYellow : kGreen;
+                bool lit = st != State::Empty && st != State::Stopped;
+                if (s.pending) lit = st == State::Armed ? fastBlink : blink;
+                auto col = active;
+                if (undoMode) { lit = s.canUndo || s.canRedo; col = s.canRedo ? kRed : kGreen; }
+
+                // loop indicator: 24 segments showing position, brightness follows level
+                const auto cc = c.r.getCentre();
+                const float pos = s.pos;
+                for (int i = 0; i < 24; ++i)
+                {
+                    const float a0 = -2.55f + 5.1f * (float) i / 24.0f, a1 = a0 + 5.1f / 24.0f - 0.03f;
+                    const bool on = st != State::Empty && ((float) i / 24.0f) < pos;
+                    juce::Path a; a.addCentredArc (cc.x, cc.y, 90, 90, 0, a0, a1, true);
+                    if (on) { g.setColour (active.withAlpha (0.13f)); g.strokePath (a, juce::PathStrokeType (24)); }
+                    const bool dim = st == State::Stopped || st == State::PlayWait;
+                    g.setColour (on ? (dim ? kOff.brighter (0.4f) : active.withMultipliedBrightness (0.75f + 0.25f * juce::jmin (1.0f, s.level.load() * 3))) : Colour (0xff23262b));
+                    g.strokePath (a, juce::PathStrokeType (13));
+                }
+                round (g, c, col, lit);
+                g.setColour (lit ? col.brighter (0.5f) : Colour (0xff9197a3));
+                juce::Path p; p.addTriangle (cc.x - 41, cc.y - 13, cc.x - 41, cc.y + 13, cc.x - 11, cc.y); g.fillPath (p);
+                g.drawLine (cc.x - 8, cc.y + 14, cc.x + 9, cc.y - 14, 4); g.fillEllipse (cc.x + 14, cc.y - 12, 25, 25);
+                break;
+            }
+        }
+    }
+}

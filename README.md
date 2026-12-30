@@ -1,0 +1,50 @@
+# FiveLoop
+
+A five-track looper plugin (VST3) for trying out the BOSS RC-505 mkII workflow inside FL Studio or Ableton.
+Personal project, not affiliated with BOSS/Roland.
+
+## Install
+
+Run `install.ps1` (Windows asks for permission), then in FL Studio: Options > Manage plugins > Find installed plugins.
+Add **FiveLoop** to an effect slot on the mixer track that receives your sound or mic.
+
+## Playing
+
+| Control | Mouse | Key | MIDI note |
+|---|---|---|---|
+| Record > play > overdub, tracks 1-5 | big round button | 1-5 | 36-40 |
+| Stop (hold 2 s to clear) | square button | Q W E R T | 41-45 |
+| Undo/redo | UNDO/REDO, then the track's big button | Z, then 1-5 | 46-50 |
+| All start/stop | ALL START/STOP | 0 | 51 |
+| Rhythm on/off | RHYTHM START/STOP | X | 52 |
+
+Undo is one level per track, toggling between undo and redo, as on the hardware.
+Drag knobs and faders up/down; Shift is fine control; double-click resets. Right-click an FX button to edit it.
+Every fader and button is also a plugin parameter, so a MIDI controller can be linked from the DAW.
+
+## Timing
+
+- With the DAW playing, loops lock to its bars and follow its play/stop. `MENU` > `DAW PLAY: IGNORE` turns following off.
+- With the DAW stopped, the first loop can be any length and sets the tempo. Later loops round to whole bars of it.
+- `LOOP` > `QUANTIZE: MEASURE` makes recording wait for the next bar.
+- If live recordings land late, raise `MENU` > `REC COMP` (roughly your audio device's round-trip latency).
+- Loops are not time-stretched. Set the tempo before recording.
+
+Loops are saved inside the DAW project.
+
+## Building
+
+Needs Visual Studio 2022 (C++), CMake and Ninja, with JUCE 9 unpacked at `third_party/juce/JUCE`. From an x64 developer prompt:
+
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --target FiveLoop_VST3
+
+Checks: build and run the `EngineTests`, `HostCheck` and `UiCheck` targets.
+
+## License
+
+Copyright (C) 2026 CrunchyBuncher. Licensed under the GNU Affero General Public License, version 3 (AGPLv3). See [LICENSE.md](LICENSE.md).
+It comes with no warranty. If you share a built copy, you must also offer its source code under the same license.
+
+Built with [JUCE](https://juce.com), used under the AGPLv3, and the Steinberg VST3 SDK that ships with it (MIT license).
+BOSS and RC-505 are trademarks of Roland Corporation. VST is a trademark of Steinberg Media Technologies GmbH.
