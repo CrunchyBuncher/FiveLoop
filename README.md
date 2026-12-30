@@ -60,4 +60,4 @@ Copyright (C) 2026 CrunchyBuncher. Licensed under the GNU Affero General Public 
 It comes with no warranty. If you share a built copy, you must also offer its source code under the same license.
 
 Built with [JUCE](https://juce.com), used under the AGPLv3, and the Steinberg VST3 SDK that ships with it (MIT license).
-BOSS and RC-505 are trademarks of Roland Corporation. VST is a trademark of Steinberg Media Technologies GmbH.
+VST is a trademark of Steinberg Media Technologies GmbH.
