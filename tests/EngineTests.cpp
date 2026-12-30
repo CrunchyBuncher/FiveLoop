@@ -184,6 +184,11 @@ int main()
         auto t0 = q.t; q.play (0); q.run (96000); CHECK (q.first (t0) == t0 + 9000);
         q.e.prepare (96000, 512); q.play (0); t0 = q.t; q.run (192000); NEAR ((double) (q.first (t0) - t0), 18000, 2);
     }
+    std::puts ("tracks 6-9 only respond once added");
+    {
+        Rig r; r.src = dc; r.play (5); r.run (1000); CHECK (r.st (5) == State::Empty);
+        r.s.set (G_TRACKS, 6); r.play (5); r.play (6); r.run (1000); CHECK (r.st (5) == State::Recording); CHECK (r.st (6) == State::Empty);
+    }
     std::puts ("fuzz: random buttons, settings and block sizes");
     {
         std::mt19937 g (7); Rig r; r.s.set (G_THRU, 1); r.s.set (G_RHYLEVEL, 50);
@@ -193,19 +198,20 @@ int main()
         {
             r.out.clear();
             int c = (int) (g() % 14);
-            if (c < 7) r.e.post ((Cmd) (c == 6 ? 0 : c), (int) (g() % 5));
+            if (c < 7) r.e.post ((Cmd) (c == 6 ? 0 : c), (int) (g() % kTracks));
             if (c == 7) { int id = (int) (g() % kSettings); auto& ds = descs()[(size_t) id]; r.s.set (id, ds.min + (ds.max - ds.min) * (float) (g() % 1001) / 1000.0f); }
             if (c == 8) { r.hostRuns = ! r.hostRuns; r.hostStart = (double) r.t; }
             if (c == 9 && g() % 20 == 0) r.h.bpm = 60 + g() % 140;
             r.run (g() % 6000, 1 + (int) (g() % 700));
-            if (i % 50 == 0) { r.e.snapshot ((int) (g() % 5)); r.e.unpin(); }
+            if (i % 50 == 0) { r.e.snapshot ((int) (g() % kTracks)); r.e.unpin(); }
             for (float x : r.out) if (! std::isfinite (x) || std::abs (x) > 1e5f) { ok = false; std::printf ("  bad sample %g at step %d\n", x, i); break; }
         }
         CHECK (ok);
     }
-    std::puts ("speed: 5 overdubbing tracks, all 8 FX on");
+    std::puts ("speed: 9 overdubbing tracks, all 8 FX on");
     {
-        Rig r; r.src = dc; for (int i = 0; i < 5; ++i) r.play (i); r.run (96000); for (int i = 0; i < 5; ++i) r.play (i); r.run (100000); for (int i = 0; i < 5; ++i) r.play (i);
+        Rig r; r.s.set (G_TRACKS, kTracks); r.src = dc; for (int i = 0; i < kTracks; ++i) r.play (i); r.run (96000); for (int i = 0; i < kTracks; ++i) r.play (i); r.run (100000); for (int i = 0; i < kTracks; ++i) r.play (i);
+        r.run (128); CHECK (r.st (kTracks - 1) == State::Overdub);
         for (int s = 0; s < 2; ++s) for (int i = 0; i < 4; ++i) r.s.set (fxId (s, 0, i, F_ON), 1);
         auto a = std::chrono::steady_clock::now(); r.run (480000);
         double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - a).count();

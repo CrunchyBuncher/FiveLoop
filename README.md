@@ -1,6 +1,6 @@
 # FiveLoop
 
-A five-track looper plugin (VST3) for trying out the BOSS RC-505 mkII workflow inside FL Studio or Ableton.
+A five-track looper plugin (VST3), expandable to nine tracks, for trying out the BOSS RC-505 mkII workflow inside FL Studio or Ableton.
 Personal project, not affiliated with BOSS/Roland.
 
 ![The FiveLoop panel with loops playing, overdubbing and recording](docs/fiveloop.png)
@@ -20,11 +20,14 @@ The plugin isn't code-signed, so Windows may warn you about the download.
 
 | Control | Mouse | Key | MIDI note |
 |---|---|---|---|
-| Record > play > overdub, tracks 1-5 | big round button | 1-5 | 36-40 |
-| Stop (hold 2 s to clear) | square button | Q W E R T | 41-45 |
-| Undo/redo | UNDO/REDO, then the track's big button | Z, then 1-5 | 46-50 |
+| Record > play > overdub | big round button | 1-9 | 36-40, tracks 6-9: 53-56 |
+| Stop (hold 2 s to clear) | square button | Q W E R T Y U I O | 41-45, tracks 6-9: 57-60 |
+| Undo/redo | UNDO/REDO, then the track's big button | Z, then 1-9 | 46-50, tracks 6-9: 61-64 |
 | All start/stop | ALL START/STOP | 0 | 51 |
 | Rhythm on/off | RHYTHM START/STOP | X | 52 |
+
+The - and + buttons beside the tracks remove and add tracks, from 5 up to 9. The last track must be cleared before it can be removed.
+Keys for tracks that aren't shown are passed on to the DAW.
 
 Undo is one level per track, toggling between undo and redo, as on the hardware.
 Drag knobs and faders up/down; Shift is fine control; double-click resets. Right-click an FX button to edit it.

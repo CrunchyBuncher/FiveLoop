@@ -21,12 +21,13 @@ public:
 
 private:
     enum class Id { Play, Stop, TrackBtn, FxBtn, Fader, InFx, TrFx, InEdit, TrEdit, InKnob, TrKnob, Output,
-                    Menu, Loop, Exit, Enter, Left, Right, All, Undo, Knob, Tap, RhyEdit, Rhythm };
+                    Menu, Loop, Exit, Enter, Left, Right, All, Undo, Knob, Tap, RhyEdit, Rhythm, Fewer, More };
     struct Control { Id id; int n; juce::Rectangle<float> r; };
     enum class Page { Home, Track, Loop, Menu, Rhythm, Fx, Mixer };
     struct Press { int control = -1; float lastY = 0, carry = 0; double time = 0; bool held = false; };
 
     void timerCallback() override;
+    void layoutTracks();                   // rebuilds the track strips when the number of tracks changes
     void press (const Control&, bool rightClick);
     void turn (const Control&, float pixels, float& carry, bool fine);
     void show (Page, int which = 0);
@@ -53,8 +54,10 @@ private:
     std::vector<Control> controls;
     juce::Image background;
     std::array<Press, 10> presses;         // one per mouse/touch source
-    std::array<bool, 13> keys {};
-    double clearKeyTime[5] {};
+    std::array<bool, 2 * looper::kTracks + 3> keys {};
+    double clearKeyTime[looper::kTracks] {};
+    int shown = 0;                         // number of track strips on the panel
+    size_t fixedControls = 0;              // controls before the first track strip
     Page page = Page::Home;
     int pageArg = 0, sub = 0, fxSection = 0;
     bool undoMode = false, bankMode[2] { false, false };

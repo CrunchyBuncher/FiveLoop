@@ -9,14 +9,17 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
     AudioProcessorValueTreeState::ParameterLayout l;
     auto knob = [&] (String id, String name, float def) { l.add (std::make_unique<AudioParameterFloat> (ParameterID (id, 1), name, NormalisableRange<float> (0, 100), def)); };
     auto button = [&] (String id, String name) { l.add (std::make_unique<AudioParameterBool> (ParameterID (id, 1), name, false)); };
-    for (int t = 1; t <= kTracks; ++t) knob ("level" + String (t), "Track " + String (t) + " Level", 100);
+    for (int t = 1; t <= kMinTracks; ++t) knob ("level" + String (t), "Track " + String (t) + " Level", 100);
     knob ("output", "Output Level", 100);
     knob ("infx", "Input FX Knob", 60);
     knob ("trfx", "Track FX Knob", 45);
     const char* names[][2] = { { "play", "Rec/Play" }, { "stop", "Stop" }, { "undo", "Undo/Redo" }, { "clear", "Clear" } };
-    for (auto& n : names) for (int t = 1; t <= kTracks; ++t) button (String (n[0]) + String (t), "Track " + String (t) + " " + n[1]);
+    for (auto& n : names) for (int t = 1; t <= kMinTracks; ++t) button (String (n[0]) + String (t), "Track " + String (t) + " " + n[1]);
     button ("all", "All Start/Stop");
     button ("rhythm", "Rhythm Start/Stop");
+    // Tracks 6-9 were added later. They go last so hosts that number parameters keep their existing links.
+    for (int t = kMinTracks + 1; t <= kTracks; ++t) knob ("level" + String (t), "Track " + String (t) + " Level", 100);
+    for (auto& n : names) for (int t = kMinTracks + 1; t <= kTracks; ++t) button (String (n[0]) + String (t), "Track " + String (t) + " " + n[1]);
     return l;
 }
 
@@ -79,7 +82,8 @@ void LooperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         lastKnob[s] = v;
     }
 
-    // MIDI notes: C2(36)+ rec/play 1-5, stop 1-5, undo 1-5, then all start/stop and rhythm.
+    // MIDI notes: C2(36)+ rec/play 1-5, stop 1-5, undo 1-5, then all start/stop and rhythm,
+    // then rec/play 6-9, stop 6-9, undo 6-9.
     for (const auto m : midi)
     {
         const auto msg = m.getMessage();
@@ -90,6 +94,9 @@ void LooperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         else if (n >= 10 && n < 15) engine.postFromAudioThread (Cmd::Undo, n - 10);
         else if (n == 15) engine.postFromAudioThread (Cmd::AllStartStop, 0);
         else if (n == 16) engine.postFromAudioThread (Cmd::Rhythm, 0);
+        else if (n >= 17 && n < 21) engine.postFromAudioThread (Cmd::Play, n - 17 + 5);
+        else if (n >= 21 && n < 25) engine.postFromAudioThread (Cmd::Stop, n - 21 + 5);
+        else if (n >= 25 && n < 29) engine.postFromAudioThread (Cmd::Undo, n - 25 + 5);
     }
     midi.clear();
 
@@ -182,7 +189,10 @@ void LooperProcessor::setStateInformation (const void* data, int size)
     if (! tree.isValid()) return;
     if (auto s = tree.getChildWithName ("SETTINGS"); s.isValid())
         for (int i = 0; i < kSettings; ++i)
-            if (auto* v = s.getPropertyPointer (juce::Identifier (juce::String (descs()[(size_t) i].key)))) settings.set (i, (float) *v);
+        {
+            const auto& d = descs()[(size_t) i];       // projects saved by older versions lack the newer settings
+            settings.set (i, (float) s.getProperty (juce::Identifier (juce::String (d.key)), d.def));
+        }
     params.replaceState (tree);
     resync = true;
 
@@ -196,7 +206,7 @@ void LooperProcessor::setStateInformation (const void* data, int size)
     for (int t = 0; t < kTracks; ++t)
     {
         LooperEngine::Loaded d;
-        const int len = in.readInt();
+        const int len = in.readInt();              // reads 0 (empty) past the end of an older, five-track save
         if (len > 0)
         {
             d.lenExact = in.readDouble(); d.off = in.readInt(); d.measures = in.readInt(); d.synced = in.readBool();

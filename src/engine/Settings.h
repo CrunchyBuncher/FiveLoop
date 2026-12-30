@@ -8,7 +8,8 @@
 
 namespace looper
 {
-constexpr int kTracks = 5, kBanks = 4, kSlots = 4;
+constexpr int kTracks = 9, kMinTracks = 5;      // the engine always has kTracks; G_TRACKS says how many are in use
+constexpr int kBanks = 4, kSlots = 4;
 
 enum TrackSetting { T_REVERSE, T_ONESHOT, T_PAN, T_PLAYLEVEL, T_START, T_STOP, T_DUB, T_PLAYMODE,
                     T_MEASURE, T_SYNC, T_SYNCMODE, T_FX, T_COUNT };
@@ -16,7 +17,7 @@ enum TrackSetting { T_REVERSE, T_ONESHOT, T_PAN, T_PLAYLEVEL, T_START, T_STOP, T
 enum GlobalSetting { G_RECACTION = kTracks * T_COUNT, G_QUANTIZE, G_AUTOREC, G_SENS, G_FADEIN, G_FADEOUT,
                      G_THRU, G_INGAIN, G_SYNCSRC, G_FOLLOW, G_LATENCY, G_TEMPO,
                      G_RHYPATTERN, G_RHYLEVEL, G_BEAT,
-                     G_INBANK, G_TRBANK, G_INTARGET, G_TRTARGET, G_INMODE, G_TRMODE, G_FXBASE };
+                     G_INBANK, G_TRBANK, G_INTARGET, G_TRTARGET, G_INMODE, G_TRMODE, G_TRACKS, G_FXBASE };
 
 enum FxField { F_ON, F_TYPE, F_P1, F_P2, F_P3, F_COUNT };
 constexpr int kSettings = G_FXBASE + 2 * kBanks * kSlots * F_COUNT;
@@ -96,6 +97,7 @@ inline const std::vector<Desc>& descs()
         choice (G_TRTARGET,  "trtarget",  "TARGET", abcd, 0);
         choice (G_INMODE,    "inmode",    "MODE", { "SINGLE", "MULTI" }, 1);
         choice (G_TRMODE,    "trmode",    "MODE", { "SINGLE", "MULTI" }, 1);
+        num    (G_TRACKS,    "tracks",    "TRACKS", kMinTracks, kTracks, kMinTracks, 1, "");
 
         const std::vector<std::string> types { "LPF", "HPF", "PHASER", "FLANGER", "TRANSPOSE", "LO-FI", "SLICER", "DELAY", "REVERB", "REPEAT" };
         const int defs[2][4] = { { FX_REVERB, FX_DELAY, FX_TRANSPOSE, FX_LPF }, { FX_LPF, FX_HPF, FX_SLICER, FX_REPEAT } };

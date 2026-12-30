@@ -42,5 +42,33 @@ int main (int, char** argv)
         for (int t = 0; t < 5; ++t) { l.add ((int) ((129 + 300 * t) * k), 611, 188, 188); l.add ((int) ((298 + 300 * t) * k), 374, 11, 195); }
         g.reduceClipRegion (l); ed->paint (g); }
     std::printf ("      %.1f ms per moving-parts repaint\n", (juce::Time::getMillisecondCounterHiRes() - a) / 20);
+
+    // more and fewer tracks
+    using juce::KeyPress; auto count = [&] { return p.settings.geti (looper::G_TRACKS); };
+    auto playN = [&] (int t) { click (77.0f + 1519.0f / (float) count() * ((float) t + 0.5f), 790); };
+    click (1035, 133); click (38, 783); check (count() == 5, "cannot go below 5 tracks");
+    check (! ed->keyPressed (KeyPress ('6')) && ! ed->keyPressed (KeyPress ('y')), "keys of hidden tracks are left to the host");
+    click (1638, 783); check (count() == 6, "plus adds a track"); shot ("6-six-tracks.png");
+    for (int i = 0; i < 5; ++i) click (1638, 783);
+    check (count() == 9, "stops at 9 tracks");
+    check (ed->keyPressed (KeyPress ('9')) && ed->keyPressed (KeyPress ('o')), "keys 9 and O belong to track 9");
+    playN (8); check (st (8) == S::Recording, "track 9 records"); run (96000); playN (8); run (48000); check (st (8) == S::Playing, "track 9 plays");
+    juce::Thread::sleep (1900); shot ("7-nine-tracks.png");      // wait for the last message to leave the screen
+    click (38, 783); check (count() == 9, "a track with a loop is not removed"); shot ("8-refused.png");
+
+    juce::MemoryBlock nine; p.getStateInformation (nine);
+    { LooperProcessor q; q.prepareToPlay (48000, 480); q.setStateInformation (nine.getData(), (int) nine.getSize());
+      check (q.settings.geti (looper::G_TRACKS) == 9 && q.engine.snapshot (8).len > 0, "nine tracks survive save and load"); q.engine.unpin(); }
+    { juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0); juce::AudioBuffer<float> b (2, 480); b.clear(); p.processBlock (b, m); check (st (8) == S::Stopped, "MIDI note 60 stops track 9"); }
+    p.engine.post (looper::Cmd::Clear, 8); run (480); click (38, 783); check (count() == 8, "minus removes an empty track");
+
+    // A project from before tracks 6-9: no "tracks" setting, no t6-t9 settings, audio for five tracks only.
+    { LooperProcessor o; o.prepareToPlay (48000, 480); juce::MemoryBlock now5, old; o.getStateInformation (now5);
+      juce::MemoryInputStream in (now5, false); const int a1 = in.readInt(), a2 = in.readInt(); auto tree = juce::ValueTree::fromXml (in.readString()); auto s = tree.getChildWithName ("SETTINGS");
+      for (int i = s.getNumProperties(); --i >= 0;) { auto key = s.getPropertyName (i).toString(); if (key == "tracks" || (key[0] == 't' && key[1] >= '6' && key[1] <= '9')) s.removeProperty (key, nullptr); }
+      for (int i = tree.getNumChildren(); --i >= 0;) { auto id = tree.getChild (i)["id"].toString(); if (id.isNotEmpty() && id.getLastCharacter() >= '6' && id.getLastCharacter() <= '9') tree.removeChild (i, nullptr); }
+      { juce::MemoryOutputStream w (old, false); w.writeInt (a1); w.writeInt (a2); w.writeString (tree.toXmlString()); w.write (static_cast<const char*> (now5.getData()) + in.getPosition(), (size_t) in.getNumBytesRemaining() - 4 * 4); }
+      p.setStateInformation (old.getData(), (int) old.getSize()); run (480);
+      check (count() == 5 && st (0) == S::Empty && st (8) == S::Empty && p.param ("level9").getValue() == 1.0f, "older five-track projects load as five tracks"); }
     std::printf ("      %.1f ms per full repaint\n%d failures\n", full, fails); return fails != 0;
 }

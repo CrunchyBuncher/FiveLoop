@@ -1,5 +1,5 @@
 #pragma once
-// Five-track looper modelled on the RC-505 mkII's documented behaviour. No JUCE in here, so it can be unit tested.
+// Five to nine track looper modelled on the RC-505 mkII's documented behaviour. No JUCE in here, so it can be unit tested.
 //
 // Audio lives in fixed-size chunks. Each track has two layers (what you hear, and the undo/redo layer) that share
 // chunks; overdubbing copies a chunk only when it first writes to it. Undo is therefore just a pointer swap.
@@ -36,7 +36,7 @@ struct Status      // audio thread -> UI
 
 struct Controls    // continuous controls, written by the processor before process()
 {
-    float fader[kTracks] { 1, 1, 1, 1, 1 };
+    float fader[kTracks] { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
     float output = 1;
 };
 
@@ -154,6 +154,7 @@ public:
     void command (Cmd c, int t)
     {
         t = std::clamp (t, 0, kTracks - 1);
+        if (t >= set.geti (G_TRACKS) && (c == Cmd::Play || c == Cmd::Undo)) return;     // MIDI or automation for a hidden track
         switch (c)
         {
             case Cmd::Play:  pressPlay (tracks[t], t); break;
