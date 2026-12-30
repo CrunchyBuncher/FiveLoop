@@ -1,7 +1,7 @@
 # FiveLoop
 
-A five-track looper plugin (VST3), expandable to nine tracks, for trying out the BOSS RC-505 mkII workflow inside FL Studio or Ableton.
-Personal project, not affiliated with BOSS/Roland.
+A five-track looper plugin (VST3), expandable to nine tracks, similar to a popular piece of hardware that lets you loop tracks and overdub as well.
+Personal project, not affiliated with any company.
 
 ![The FiveLoop panel with loops playing, overdubbing and recording](docs/fiveloop.png)
 
