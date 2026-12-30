@@ -7,8 +7,14 @@ Personal project, not affiliated with BOSS/Roland.
 
 ## Install
 
-Run `install.ps1` (Windows asks for permission), then in FL Studio: Options > Manage plugins > Find installed plugins.
-Add **FiveLoop** to an effect slot on the mixer track that receives your sound or mic.
+Windows 64-bit only.
+
+1. Download the zip from the [latest release](https://github.com/CrunchyBuncher/FiveLoop/releases/latest) and unzip it.
+2. Copy the whole `FiveLoop.vst3` folder into `C:\Program Files\Common Files\VST3`.
+3. Rescan plugins in your DAW. In FL Studio: Options > Manage plugins > Find installed plugins.
+4. Add **FiveLoop** to an effect slot on the mixer track that receives your sound or mic.
+
+The plugin isn't code-signed, so Windows may warn you about the download.
 
 ## Playing
 
@@ -40,6 +46,8 @@ Needs Visual Studio 2022 (C++), CMake and Ninja, with JUCE 9 unpacked at `third_
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build build --target FiveLoop_VST3
+
+Then run `install.ps1` to copy the plugin into the VST3 folder (Windows asks for permission).
 
 Checks: build and run the `EngineTests`, `HostCheck` and `UiCheck` targets.
 
