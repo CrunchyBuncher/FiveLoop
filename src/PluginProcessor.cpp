@@ -31,14 +31,22 @@ LooperProcessor::LooperProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo()).withOutput ("Output", juce::AudioChannelSet::stereo())),
       params (*this, nullptr, "PARAMS", makeLayout())
 {
-    for (int t = 0; t < kTracks; ++t) faders[t] = params.getRawParameterValue ("level" + juce::String (t + 1));
+    for (int t = 0; t < kTracks; ++t)
+    {
+        faders[t] = params.getRawParameterValue ("level" + juce::String (t + 1));
+        stops[t] = params.getRawParameterValue ("stop" + juce::String (t + 1));
+    }
     output = params.getRawParameterValue ("output");
     fxKnob[0] = params.getRawParameterValue ("infx");
     fxKnob[1] = params.getRawParameterValue ("trfx");
     auto on = [this] (const juce::String& id, std::function<void()> fire) { triggers.push_back ({ params.getRawParameterValue (id), std::move (fire) }); };
     const std::pair<const char*, Cmd> b[] = { { "play", Cmd::Play }, { "stop", Cmd::Stop }, { "undo", Cmd::Undo }, { "clear", Cmd::Clear } };
     for (auto& x : b) for (int t = 0; t < kTracks; ++t)
-        on (juce::String (x.first) + juce::String (t + 1), [this, cmd = x.second, t] { engine.postFromAudioThread (cmd, t); });
+        on (juce::String (x.first) + juce::String (t + 1), [this, cmd = x.second, t]
+        {
+            engine.postFromAudioThread (cmd, t);
+            if (cmd == Cmd::Stop) stopHeld[t] = 0.001f;        // the hold starts now
+        });
     on ("all", [this] { engine.postFromAudioThread (Cmd::AllStartStop, 0); });
     on ("rhythm", [this] { engine.postFromAudioThread (Cmd::Rhythm, 0); });
     on ("tap", [this] { tapped = juce::Time::getMillisecondCounterHiRes(); });
@@ -89,6 +97,15 @@ void LooperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const bool now = t.value->load() > 0.5f;
         if (now && ! t.last && ! baseline) t.fire();
         t.last = now;
+    }
+    const double blockMs = getSampleRate() > 0 ? buffer.getNumSamples() * 1000.0 / getSampleRate() : 0.0;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        float held = stopHeld[t];
+        if (held <= 0) continue;
+        held = baseline || stops[t]->load() <= 0.5f ? 0.0f : held + (float) blockMs;
+        if (held > kClearHold) { engine.postFromAudioThread (Cmd::Clear, t); holdCleared = t; held = 0; }
+        stopHeld[t] = held;
     }
     for (int s = 0; s < 2; ++s)
     {

@@ -37,6 +37,11 @@ public:
     bool tapTempo (double now = juce::Time::getMillisecondCounterHiRes());      // false when the tempo cannot be changed right now
     juce::RangedAudioParameter& param (const juce::String& id) { return *params.getParameter (id); }
 
+    // Holding a stop button clears its track. Holds on a linked controller are timed on the audio thread, so they work with the panel closed.
+    static constexpr double kClearHold = 2000.0;           // ms, as on the hardware
+    std::atomic<float> stopHeld[looper::kTracks] {};       // ms the linked stop button has been held so far, 0 = not held
+    std::atomic<int> holdCleared { -1 };                   // the track such a hold just cleared, for the panel's message
+
     looper::Settings settings;
     looper::LooperEngine engine { settings };
     juce::AudioProcessorValueTreeState params;
@@ -50,6 +55,7 @@ private:
     std::atomic<bool> fxSwitched[2] { false, false };      // left by the audio thread for the timer
     std::atomic<double> tapped { 0 };
     std::atomic<float>* faders[looper::kTracks] {};
+    std::atomic<float>* stops[looper::kTracks] {};
     std::atomic<float>* output = nullptr;
     std::atomic<float>* fxKnob[2] {};
     float lastKnob[2] { -1, -1 };

@@ -87,6 +87,23 @@ int main (int, char** argv)
       for (int i = 0; i < 4; ++i) { juce::AudioBuffer<float> b (2, 480); juce::MidiBuffer m; b.clear(); for (float v : { 1.0f, 0.0f }) { q.param ("tap").setValueNotifyingHost (v); q.processBlock (b, m); } pump (400); }
       const float bpm = q.settings.get (looper::G_TEMPO); std::printf ("      tapped %.1f bpm\n", bpm); check (bpm > 135 && bpm < 155, "linked tap button sets the tempo"); }
 
+    // holding a linked stop button
+    { LooperProcessor q; q.setPlayConfigDetails (2, 2, 48000, 480); q.prepareToPlay (48000, 480); std::unique_ptr<juce::AudioProcessorEditor> e (q.createEditor()); e->setSize (1512, 837);
+      auto go = [&] (int s) { for (; s > 0; s -= 480) { juce::AudioBuffer<float> b (2, 480); juce::MidiBuffer m; for (int i = 0; i < 480; ++i) for (int c = 0; c < 2; ++c) b.setSample (c, i, 0.3f); q.processBlock (b, m); } };
+      auto hold = [&] (const char* id, bool down) { q.param (id).setValueNotifyingHost (down ? 1.0f : 0.0f); };
+      auto state = [&] { return (S) q.engine.status[0].state.load(); };
+      auto look = [&] { return e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f); };
+      auto reds = [&] { auto im = look(); int n2 = 0; for (int y = 505; y < 607; ++y) for (int x = 98; x < 202; ++x) { auto c = im.getPixelAt (x, y); n2 += c.getRed() > 200 && c.getGreen() < 100; } return n2; };
+      hold ("play1", true); go (480); hold ("play1", false); go (48000); hold ("play1", true); go (480); hold ("play1", false); go (4800);
+      const int none = reds(); hold ("stop1", true); go (480); check (state() == S::Stopped, "linked stop button stops at once");
+      go (48000); const int half = reds(); go (38400); const int most = reds(); std::printf ("      ring pixels %d, %d, %d\n", none, half, most);
+      check (none == 0 && half > 100 && most > half, "the ring fills while it is held"); check (state() == S::Stopped, "not cleared before 2 s");
+      { auto f = juce::File (argv[1]).getChildFile ("12-linked-hold.png"); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (look(), o); }
+      hold ("stop1", false); go (48000 * 3); check (state() == S::Stopped && reds() == 0, "letting go early keeps the loop");
+      juce::MemoryBlock heldState; hold ("stop1", true); go (480); q.getStateInformation (heldState); q.setStateInformation (heldState.getData(), (int) heldState.getSize()); go (48000 * 3);
+      check (state() == S::Stopped, "a project saved with the button down keeps its loop"); hold ("stop1", false); go (480);
+      hold ("stop1", true); go (48000 * 2 + 960); check (state() == S::Empty && reds() == 0, "holding a linked stop button for 2 s clears"); hold ("stop1", false); go (480); }
+
     // changing hotkeys
     check (choose (x1, 795, "Change key (now 1)") && ed->keyPressed (KeyPress (KeyPress::F5Key)), "a new key can be chosen");
     check (ed->keyPressed (KeyPress (KeyPress::F5Key)) && ! ed->keyPressed (KeyPress ('1')), "the new key replaces the old one"); shot ("9-key-set.png");

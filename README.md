@@ -37,7 +37,8 @@ Drag knobs and faders up/down; Shift is fine control; double-click resets. Right
 Right-click a fader, knob or button to get the DAW's own menu for it. In FL Studio, pick **Link to controller...** and move the control on your device.
 
 - Undo and clear are in submenus: right-click a track's big button for undo, its square button for clear.
-- A linked button acts each time it goes from off to on, so set your device's buttons to momentary, not toggle.
+- Holding a linked stop button for 2 seconds clears the track, as on the panel. The ring around it fills up as a warning.
+- A linked button acts each time it goes from off to on, so set your device's buttons to momentary, not toggle. A stop button that stays on (toggle mode, or DAW automation) counts as held and clears the track.
 - The four small knobs under the screen can't be linked, because what they change depends on the page. Neither can the buttons that only change what the screen shows, or - and +.
 - In a DAW that doesn't offer such a menu, link from its own list of plugin parameters.
 

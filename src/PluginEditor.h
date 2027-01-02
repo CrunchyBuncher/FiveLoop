@@ -24,7 +24,7 @@ public:
 private:
     enum class Id { Play, Stop, TrackBtn, FxBtn, Fader, InFx, TrFx, InEdit, TrEdit, InKnob, TrKnob, Output,
                     Menu, Loop, Exit, Enter, Left, Right, All, Undo, Knob, Tap, RhyEdit, Rhythm, Fewer, More };
-    struct Control { Id id; int n; juce::Rectangle<float> r; };
+    struct Control { Id id; int n; juce::Rectangle<float> r; juce::AudioProcessorParameter* button = nullptr; };     // button = the on/off parameter a controller can hold down
     enum class Page { Home, Track, Loop, Menu, Rhythm, Fx, Mixer };
     struct Press { int control = -1; float lastY = 0, carry = 0; double time = 0; bool held = false; };
 
@@ -46,7 +46,9 @@ private:
     void message (juce::String text) { note = text; noteUntil = juce::Time::getMillisecondCounterHiRes() + 1800; }
     const Control* hit (juce::Point<float>) const;
     float scale() const { return (float) getWidth() / 1680.0f; }
-    bool isPressed (Id, int n = 0) const;
+    static juce::String buttonId (const Control&);         // its on/off parameter, or empty
+    bool isPressed (const Control&) const;                 // by mouse, key or linked controller
+    double stopHeld (int track) const;                     // ms, however it is being held; 0 = not held
     juce::AudioProcessorParameter* paramFor (const Control&) const;
 
     void drawStatic (juce::Graphics&) const;
