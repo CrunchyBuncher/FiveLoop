@@ -45,6 +45,7 @@ int main (int argc, char** argv)
     a.press ("Track 1 Stop"); a.run (4800); check (a.peak < 1e-4f, "stop");
     a.midi.addEvent (MidiMessage::noteOn (1, 36, 1.0f), 0); a.run (9600); check (a.peak > 0.1f, "MIDI note 36 plays track 1");
     const float before = a.peak;
+    for (auto* n : { "Track 9 FX On/Off", "Input FX A On/Off", "Track FX D On/Off", "Tap Tempo" }) check (a.param (n) != nullptr, n);
 
     MemoryBlock state; auto t0 = Time::getMillisecondCounterHiRes(); a.p->getStateInformation (state);
     std::printf ("      state %d KB in %.1f ms\n", (int) state.getSize() / 1024, Time::getMillisecondCounterHiRes() - t0);

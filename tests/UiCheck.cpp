@@ -6,6 +6,7 @@
 int main (int, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    Hotkeys::file = juce::File (argv[1]).getChildFile ("test.settings"); Hotkeys::file.deleteFile();      // leave the user's own keys alone
     LooperProcessor p; p.setPlayConfigDetails (2, 2, 48000, 480); p.prepareToPlay (48000, 480);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (1512, 837); const float k = 0.9f; long long n = 0; int fails = 0;
@@ -16,6 +17,9 @@ int main (int, char** argv)
     auto drag = [&] (float x, float y, float dy) { ed->mouseDown (ev (x, y, 0, 0, false)); ed->mouseDrag (ev (x, y, 0, dy, false)); ed->mouseUp (ev (x, y, 0, dy, false)); run (480); };
     auto check = [&] (bool ok, const char* w) { std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", w); fails += ! ok; };
     auto shot = [&] (const char* name) { auto f = juce::File (argv[1]).getChildFile (name); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f), o); };
+    auto& panel = dynamic_cast<LooperEditor&> (*ed);
+    auto choose = [&] (float x, float y, const juce::String& text) { auto m = panel.menuAt ({ x, y }); for (juce::PopupMenu::MenuItemIterator i (m, true); i.next();) if (i.getItem().text.startsWith (text) && i.getItem().action) { i.getItem().action(); return true; } return false; };
+    auto pump = [] (juce::uint32 ms) { auto from = juce::Time::getMillisecondCounter(); while (juce::Time::getMillisecondCounter() - from < ms) { MSG m; while (PeekMessage (&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage (&m); DispatchMessage (&m); } Sleep (5); } };
     auto st = [&] (int t) { return (looper::State) p.engine.status[t].state.load(); };
     auto play = [&] (int t) { click (233.0f + 300.0f * (float) t, 783); };
     using S = looper::State;
@@ -30,7 +34,7 @@ int main (int, char** argv)
     shot ("2-playing.png");
     click (552, 301); shot ("3-undo-mode.png"); play (1); check (p.engine.status[1].canRedo, "undo mode + play = undo"); click (552, 301);
     click (468, 505); shot ("4-track-page.png");
-    click (1428, 301, true); shot ("5-fx-page.png");
+    choose (1428, 301, "Edit this FX"); shot ("5-fx-page.png");
     drag (682, 306, -30); 
     ed->mouseDown (ev (167, 618, 0, 0, false)); run (480); auto t0 = juce::Time::getMillisecondCounter();
     while (juce::Time::getMillisecondCounter() - t0 < 2300) { MSG m; while (PeekMessage (&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage (&m); DispatchMessage (&m); } Sleep (5); }
@@ -55,6 +59,43 @@ int main (int, char** argv)
     playN (8); check (st (8) == S::Recording, "track 9 records"); run (96000); playN (8); run (48000); check (st (8) == S::Playing, "track 9 plays");
     juce::Thread::sleep (1900); shot ("7-nine-tracks.png");      // wait for the last message to leave the screen
     click (38, 783); check (count() == 9, "a track with a loop is not removed"); shot ("8-refused.png");
+
+    // right-click: the DAW's own menu for the control's parameter
+    struct FakeMenu : juce::HostProvidedContextMenu { juce::String& linked; juce::String name; FakeMenu (juce::String& l, juce::String n) : linked (l), name (n) {}
+        juce::PopupMenu getEquivalentPopupMenu() const override { juce::PopupMenu m; m.addItem ("Link to controller...", [&l = linked, n = name] { l = n; }); return m; }
+        void showNativeMenu (juce::Point<int>) const override {} };
+    struct FakeHost : juce::AudioProcessorEditorHostContext { mutable juce::String linked;
+        std::unique_ptr<juce::HostProvidedContextMenu> getContextMenuForParameter (const juce::AudioProcessorParameter* q) const override { return std::make_unique<FakeMenu> (linked, q->getName (99)); } } daw;
+    check (! choose (90, 301, "Link to controller"), "no link item when the DAW offers no menu");
+    panel.setHostContext (&daw);
+    auto links = [&] (float x, float y, const char* name) { daw.linked = {}; const bool ok = choose (x, y, "Link to controller") && daw.linked == name; if (! ok) std::printf ("      wanted %s, got %s\n", name, daw.linked.toRawUTF8()); check (ok, name); };
+    const float x1 = 77.0f + 1519.0f / 18.0f;
+    links (x1, 795, "Track 1 Rec/Play"); links (x1 - 38, 618, "Track 1 Stop"); links (x1 - 38, 429, "Track 1 FX On/Off"); links (x1 + 43, 524, "Track 1 Level");
+    links (429, 301, "All Start/Stop"); links (1240, 301, "Rhythm Start/Stop"); links (1118, 301, "Tap Tempo"); links (552, 301, "Track 1 Undo/Redo");
+    links (90, 301, "Input FX A On/Off"); links (1580, 301, "Track FX D On/Off"); links (159, 158, "Input FX Knob"); links (1510, 158, "Track FX Knob"); links (1240, 114, "Output Level");
+    check (panel.menuAt ({ 633, 134 }).getNumItems() == 0, "page buttons have no menu");
+    const auto before = st (0); click (633, 134, true); check (st (0) == before && panel.menuAt ({ 5, 5 }).getNumItems() == 0, "right-click elsewhere does nothing");
+    panel.setHostContext (nullptr);
+
+    // the newer linkable buttons fire when their parameter goes from off to on
+    auto push = [&] (const char* id) { p.param (id).setValueNotifyingHost (1); run (480); p.param (id).setValueNotifyingHost (0); run (480); };
+    const bool fx1 = p.settings.on (looper::trackId (0, looper::T_FX)); push ("fx1"); check (p.settings.on (looper::trackId (0, looper::T_FX)) != fx1, "linked track FX button toggles once");
+    const int fxB = looper::fxId (0, p.settings.geti (looper::G_INBANK), 1, looper::F_ON); const bool wasB = p.settings.on (fxB);
+    push ("infxon2"); check (p.settings.on (fxB) != wasB, "linked input FX B toggles"); if (wasB) push ("infxon2"); pump (200);
+    check (std::abs (p.param ("infx").getValue() * 100 - p.settings.get (fxB - looper::F_ON + looper::F_P1)) < 0.5f, "the FX knob follows the newly selected FX");
+    { LooperProcessor q; q.prepareToPlay (48000, 480); q.settings.set (looper::G_SYNCSRC, 0);
+      for (int i = 0; i < 4; ++i) { juce::AudioBuffer<float> b (2, 480); juce::MidiBuffer m; b.clear(); for (float v : { 1.0f, 0.0f }) { q.param ("tap").setValueNotifyingHost (v); q.processBlock (b, m); } pump (400); }
+      const float bpm = q.settings.get (looper::G_TEMPO); std::printf ("      tapped %.1f bpm\n", bpm); check (bpm > 135 && bpm < 155, "linked tap button sets the tempo"); }
+
+    // changing hotkeys
+    check (choose (x1, 795, "Change key (now 1)") && ed->keyPressed (KeyPress (KeyPress::F5Key)), "a new key can be chosen");
+    check (ed->keyPressed (KeyPress (KeyPress::F5Key)) && ! ed->keyPressed (KeyPress ('1')), "the new key replaces the old one"); shot ("9-key-set.png");
+    check (Hotkeys().code (Hotkeys::Play) == KeyPress::F5Key, "keys are remembered");
+    choose (x1 - 38, 618, "Change key"); shot ("10-key-learn.png"); ed->keyPressed (KeyPress ('z')); shot ("11-key-moved.png");
+    check (Hotkeys().code (Hotkeys::Stop) == 'Z' && Hotkeys().code (Hotkeys::Undo) == 0, "a key in use moves to its new button");
+    choose (429, 301, "Change key"); ed->keyPressed (KeyPress (KeyPress::escapeKey)); check (Hotkeys().code (Hotkeys::All) == '0' && ! ed->keyPressed (KeyPress (KeyPress::escapeKey)), "Esc cancels");
+    choose (429, 301, "Remove key"); check (! ed->keyPressed (KeyPress ('0')), "a key can be removed");
+    choose (429, 301, "Reset all keys"); check (ed->keyPressed (KeyPress ('0')) && ed->keyPressed (KeyPress ('1')) && Hotkeys().code (Hotkeys::Undo) == 'Z', "reset brings the default keys back");
 
     juce::MemoryBlock nine; p.getStateInformation (nine);
     { LooperProcessor q; q.prepareToPlay (48000, 480); q.setStateInformation (nine.getData(), (int) nine.getSize());

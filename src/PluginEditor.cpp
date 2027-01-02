@@ -15,8 +15,6 @@ juce::Font face (float size, bool bold = true) { return juce::Font (juce::FontOp
 juce::Font lcdFace (float size) { return juce::Font (juce::FontOptions ("Consolas", size, juce::Font::bold)); }
 Rectangle<float> centred (float x, float y, float w, float h) { return { x - w / 2, y - h / 2, w, h }; }
 constexpr double kClearHold = 2000.0;      // ms, as on the hardware
-const char kKeys[] = "123456789QWERTYUIO0ZX";      // rec/play, stop, all, undo mode, rhythm
-static_assert (sizeof (kKeys) == 2 * kTracks + 3 + 1);
 
 // Where things sit in one track strip. Strips share a fixed width, so they get slimmer from 5 (roomy) to 9 (tight).
 constexpr float kStripsX = 77, kStripsW = 1519;
@@ -200,7 +198,7 @@ bool LooperEditor::isPressed (Id id, int n) const
     return false;
 }
 
-void LooperEditor::press (const Control& c, bool right)
+void LooperEditor::press (const Control& c)
 {
     switch (c.id)
     {
@@ -238,12 +236,7 @@ void LooperEditor::press (const Control& c, bool right)
             const int s = c.id == Id::TrFx;
             const int bankId = s ? G_TRBANK : G_INBANK;
             if (bankMode[s]) { set.set (bankId, (float) c.n); proc.syncFxKnob (s); break; }
-            if (right) { proc.selectFx (s, c.n); show (Page::Fx, s); break; }
-            const int b = set.geti (bankId), id = fxId (s, b, c.n, F_ON);
-            const bool on = ! set.on (id);
-            if (on && set.geti (s ? G_TRMODE : G_INMODE) == 0) for (int i = 0; i < kSlots; ++i) set.set (fxId (s, b, i, F_ON), 0);
-            set.set (id, on ? 1.0f : 0.0f);
-            if (on) proc.selectFx (s, c.n);
+            if (proc.switchFx (s, c.n)) proc.syncFxKnob (s);
             break;
         }
         default: break;
@@ -279,16 +272,106 @@ void LooperEditor::turn (const Control& c, float px, float& carry, bool fine)
     }
 }
 
+//============================================================================== right-click menu and hotkeys
+int LooperEditor::actionFor (const Control& c) const
+{
+    switch (c.id)
+    {
+        case Id::Play:   return Hotkeys::Play + c.n;
+        case Id::Stop:   return Hotkeys::Stop + c.n;
+        case Id::All:    return Hotkeys::All;
+        case Id::Undo:   return Hotkeys::Undo;
+        case Id::Rhythm: return Hotkeys::Rhythm;
+        default: return -1;
+    }
+}
+
+String LooperEditor::actionName (int a)
+{
+    if (a < Hotkeys::All) return "TRACK " + String (a % kTracks + 1) + (a < Hotkeys::Stop ? " REC/PLAY" : " STOP");
+    return a == Hotkeys::All ? "ALL START/STOP" : a == Hotkeys::Undo ? "UNDO/REDO" : "RHYTHM";
+}
+
+void LooperEditor::learnKey (int action)
+{
+    learning = action;
+    for (auto& t : clearKeyTime) t = 0;
+    note = "PRESS A KEY: " + actionName (action);
+    noteUntil = std::numeric_limits<double>::infinity();
+    grabKeyboardFocus();
+}
+
+void LooperEditor::addLinks (juce::PopupMenu& menu, const String& paramId) const
+{
+    auto* context = getHostContext();
+    std::shared_ptr<juce::HostProvidedContextMenu> host (context != nullptr ? context->getContextMenuForParameter (&proc.param (paramId)) : nullptr);
+    if (host == nullptr) { menu.addItem ("Link this from the DAW's parameter list", false, false, nullptr); return; }
+    const auto items = host->getEquivalentPopupMenu();
+    if (items.getNumItems() == 0)           // the DAW only offers its own menu window
+    {
+        menu.addItem ("DAW options...", [this, host] { host->showNativeMenu (getMouseXYRelative()); });
+        return;
+    }
+    for (juce::PopupMenu::MenuItemIterator i (items); i.next();) menu.addItem (i.getItem());
+}
+
+juce::PopupMenu LooperEditor::menuAt (juce::Point<float> pos)
+{
+    juce::PopupMenu m;
+    const auto* c = hit (pos);
+    if (c == nullptr) return m;
+    const auto n = String (c->n + 1);
+    auto link = [&] (const String& id) { m.addSectionHeader (proc.param (id).getName (99)); addLinks (m, id); };
+    auto linkSub = [&] (const String& id) { juce::PopupMenu s; addLinks (s, id); m.addSubMenu (proc.param (id).getName (99), s); };
+    switch (c->id)
+    {
+        case Id::Play:   link ("play" + n); linkSub ("undo" + n); break;
+        case Id::Stop:   link ("stop" + n); linkSub ("clear" + n); break;
+        case Id::Undo:   for (int t = 1; t <= shown; ++t) linkSub ("undo" + String (t)); break;
+        case Id::All:    link ("all"); break;
+        case Id::Rhythm: link ("rhythm"); break;
+        case Id::Tap:    link ("tap"); break;
+        case Id::FxBtn:  link ("fx" + n); break;
+        case Id::InFx: case Id::TrFx:
+        {
+            const int s = c->id == Id::TrFx, slot = c->n;
+            m.addItem ("Edit this FX", [this, s, slot] { proc.selectFx (s, slot); show (Page::Fx, s); });
+            link ((s ? "trfxon" : "infxon") + n);
+            break;
+        }
+        case Id::Fader: case Id::Output: case Id::InKnob: case Id::TrKnob:
+            link (static_cast<juce::RangedAudioParameter*> (paramFor (*c))->getParameterID());
+            break;
+        default: return m;
+    }
+    if (const int a = actionFor (*c); a >= 0)
+    {
+        const auto key = hotkeys->text (a);
+        m.addSectionHeader ("Keyboard");
+        m.addItem (key.isEmpty() ? String ("Set key...") : "Change key (now " + key + ")...", [this, a] { learnKey (a); });
+        m.addItem ("Remove key", key.isNotEmpty(), false, [this, a] { hotkeys->assign (a, 0); });
+        m.addItem ("Reset all keys to default", [this] { hotkeys->reset(); message ("KEYS RESET"); });
+    }
+    return m;
+}
+
 void LooperEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     const auto pos = e.position / scale();
     auto* c = hit (pos);
     const auto i = (size_t) juce::jlimit (0, 9, e.source.getIndex());
+    if (learning >= 0) stopLearning();
     if (! c) return;
+    if (e.mods.isPopupMenu())
+    {
+        if (auto m = menuAt (pos); m.getNumItems() > 0)
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition().withDeletionCheck (*this));
+        return;
+    }
     presses[i] = { (int) (c - controls.data()), pos.y, 0, juce::Time::getMillisecondCounterHiRes(), false };
     if (auto* p = paramFor (*c)) p->beginChangeGesture();
-    press (*c, e.mods.isRightButtonDown());
+    press (*c);
     layoutTracks();
     repaint();
 }
@@ -313,7 +396,7 @@ void LooperEditor::mouseUp (const juce::MouseEvent& e)
 void LooperEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
     auto* c = hit (e.position / scale());
-    if (! c) return;
+    if (! c || e.mods.isPopupMenu()) return;
     if (auto* p = paramFor (*c)) { p->setValueNotifyingHost (p->getDefaultValue()); return; }
     const auto ids = visibleIds();
     if (c->id == Id::Knob && c->n < (int) ids.size()) set.set (ids[(size_t) c->n], descs()[(size_t) ids[(size_t) c->n]].def);
@@ -333,12 +416,22 @@ void LooperEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
 
 bool LooperEditor::keyPressed (const juce::KeyPress& k)
 {
-    if (k.getModifiers().isCtrlDown() || k.getModifiers().isAltDown()) return false;
-    const auto c = (char) juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
-    const auto* key = c != 0 ? std::strchr (kKeys, c) : nullptr;
-    if (key == nullptr) return false;
-    const auto i = (int) (key - kKeys);
-    return i >= 2 * kTracks || i % kTracks < shown;        // keys of hidden tracks go to the host. The action itself happens in keyStateChanged, without key repeat
+    const bool combo = k.getModifiers().isCtrlDown() || k.getModifiers().isAltDown();
+    if (learning >= 0)
+    {
+        if (k.getKeyCode() == juce::KeyPress::escapeKey) { stopLearning(); return true; }
+        if (combo) return true;                            // single keys only: keep waiting
+        const int action = std::exchange (learning, -1), code = Hotkeys::codeOf (k);
+        const int loser = hotkeys->assign (action, code);
+        keys[(size_t) action] = true;                      // still held from choosing it, so it must not play yet
+        if (loser >= 0) keys[(size_t) loser] = false;
+        message (hotkeys->text (action) + " = " + actionName (action) + (loser >= 0 ? "\n(WAS " + actionName (loser) + ")" : String()));
+        return true;
+    }
+    if (combo) return false;
+    const int i = hotkeys->find (Hotkeys::codeOf (k));
+    if (i < 0) return false;
+    return i >= Hotkeys::All || i % kTracks < shown;        // keys of hidden tracks go to the host. The action itself happens in keyStateChanged, without key repeat
 }
 
 bool LooperEditor::keyStateChanged (bool)
@@ -347,9 +440,9 @@ bool LooperEditor::keyStateChanged (bool)
     bool used = false;
     for (int i = 0; i < (int) keys.size(); ++i)
     {
-        const bool down = juce::KeyPress::isKeyCurrentlyDown (kKeys[i]);
+        const bool down = hotkeys->isDown (i);
         const bool was = std::exchange (keys[(size_t) i], down);
-        if (down == was) continue;
+        if (down == was || learning >= 0) continue;
         const int t = i % kTracks;
         const bool play = i < kTracks, stop = ! play && i < 2 * kTracks;
         if ((play || stop) && t >= shown) continue;
@@ -357,11 +450,11 @@ bool LooperEditor::keyStateChanged (bool)
         if (! down || mods.isCtrlDown() || mods.isAltDown()) { if (stop) clearKeyTime[t] = 0; continue; }
         if (play) engine.post (undoMode ? Cmd::Undo : Cmd::Play, t);
         else if (stop) { engine.post (Cmd::Stop, t); clearKeyTime[t] = juce::Time::getMillisecondCounterHiRes(); }
-        else if (i == 2 * kTracks) engine.post (Cmd::AllStartStop);
-        else if (i == 2 * kTracks + 1) undoMode = ! undoMode;
+        else if (i == Hotkeys::All) engine.post (Cmd::AllStartStop);
+        else if (i == Hotkeys::Undo) undoMode = ! undoMode;
         else engine.post (Cmd::Rhythm);
     }
-    return used;
+    return used || learning >= 0;
 }
 
 void LooperEditor::timerCallback()
@@ -411,23 +504,26 @@ String LooperEditor::getTooltip()
     auto* c = hit (getMouseXYRelative().toFloat() / scale());
     if (! c) return {};
     const auto n = c->n + 1;
+    const int action = actionFor (*c);
+    const auto key = action >= 0 && hotkeys->code (action) != 0 ? "  (key " + hotkeys->text (action) + ")" : String();
+    const String link = action >= 0 ? ".\nRight-click to link a controller or change the key" : ".\nRight-click to link a controller";
     switch (c->id)
     {
-        case Id::Play: return undoMode ? "Undo / redo track " + String (n) + "  (green = undo, red = redo)" : "Record > play > overdub  (key " + String (n) + ")";
-        case Id::Stop: return "Stop. Hold 2 seconds to clear the track  (key " + String::charToString (kKeys[kTracks + c->n]) + ")";
+        case Id::Play: return undoMode ? "Undo / redo track " + String (n) + "  (green = undo, red = redo)" : "Record > play > overdub" + key + link;
+        case Id::Stop: return "Stop. Hold 2 seconds to clear the track" + key + link;
         case Id::More: return shown < kTracks ? "Add a track" : "All " + String (kTracks) + " tracks are in use";
         case Id::Fewer: return shown > kMinTracks ? "Remove track " + String (shown) + " (clear it first)" : "The looper has at least " + String (kMinTracks) + " tracks";
         case Id::TrackBtn: return "Track " + String (n) + " settings";
-        case Id::FxBtn: return "Send this track through the FX (on/off)";
-        case Id::Fader: return "Track volume. Double-click to reset";
-        case Id::InFx: case Id::TrFx: return "FX on/off. Right-click to edit";
+        case Id::FxBtn: return "Send this track through the FX (on/off)" + link;
+        case Id::Fader: return "Track volume. Double-click to reset" + link;
+        case Id::InFx: case Id::TrFx: return "FX on/off. Right-click to edit it or link a controller";
         case Id::InEdit: case Id::TrEdit: return "Edit the selected FX. Hold, then press A-D to change bank";
-        case Id::InKnob: case Id::TrKnob: return "Controls the selected (pink) FX";
-        case Id::Output: return "Output level";
-        case Id::Undo: return "Undo mode: then press a track's play button  (key Z)";
-        case Id::All: return "Start or stop all tracks  (key 0)";
-        case Id::Tap: return "Tap tempo (when CLOCK is INTERNAL)";
-        case Id::Rhythm: return "Built-in rhythm on/off  (key X)";
+        case Id::InKnob: case Id::TrKnob: return "Controls the selected (pink) FX" + link;
+        case Id::Output: return "Output level" + link;
+        case Id::Undo: return "Undo mode: then press a track's play button" + key + link;
+        case Id::All: return "Start or stop all tracks" + key + link;
+        case Id::Tap: return "Tap tempo (when CLOCK is INTERNAL)" + link;
+        case Id::Rhythm: return "Built-in rhythm on/off" + key + link;
         case Id::RhyEdit: return "Rhythm settings";
         case Id::Menu: return "System: DAW clock, latency compensation, input thru";
         case Id::Loop: return "Recording: rec action, quantize, auto rec, fades";
@@ -623,7 +719,7 @@ void LooperEditor::drawLcd (juce::Graphics& g) const
     if (juce::Time::getMillisecondCounterHiRes() < noteUntil)
     {
         auto b = r.withSizeKeepingCentre (262, 44);
-        g.setColour (ink); g.fillRect (b); g.setColour (kLcd); g.setFont (lcdFace (16)); g.drawText (note, b, C, false);
+        g.setColour (ink); g.fillRect (b); g.setColour (kLcd); g.setFont (lcdFace (16)); g.drawFittedText (note, b.toNearestInt(), C, 2);
     }
 }
 

@@ -33,7 +33,8 @@ public:
     // UI helpers (message thread)
     void selectFx (int section, int slot);      // makes a slot the target of the big knob
     void syncFxKnob (int section);
-    bool tapTempo();                            // false when the tempo cannot be changed right now
+    bool switchFx (int section, int slot);      // on/off in the current bank; true when now on (then sync the knob). Any thread
+    bool tapTempo (double now = juce::Time::getMillisecondCounterHiRes());      // false when the tempo cannot be changed right now
     juce::RangedAudioParameter& param (const juce::String& id) { return *params.getParameter (id); }
 
     looper::Settings settings;
@@ -41,11 +42,13 @@ public:
     juce::AudioProcessorValueTreeState params;
 
 private:
-    void timerCallback() override { engine.refill(); }
+    void timerCallback() override;
 
-    struct Trigger { std::atomic<float>* value; looper::Cmd cmd; int track; bool last; };
+    struct Trigger { std::atomic<float>* value; std::function<void()> fire; bool last = false; };     // fire runs on the audio thread
     std::vector<Trigger> triggers;
     std::atomic<bool> resync { true };
+    std::atomic<bool> fxSwitched[2] { false, false };      // left by the audio thread for the timer
+    std::atomic<double> tapped { 0 };
     std::atomic<float>* faders[looper::kTracks] {};
     std::atomic<float>* output = nullptr;
     std::atomic<float>* fxKnob[2] {};

@@ -20,6 +20,10 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
     // Tracks 6-9 were added later. They go last so hosts that number parameters keep their existing links.
     for (int t = kMinTracks + 1; t <= kTracks; ++t) knob ("level" + String (t), "Track " + String (t) + " Level", 100);
     for (auto& n : names) for (int t = kMinTracks + 1; t <= kTracks; ++t) button (String (n[0]) + String (t), "Track " + String (t) + " " + n[1]);
+    for (int t = 1; t <= kTracks; ++t) button ("fx" + String (t), "Track " + String (t) + " FX On/Off");
+    for (int i = 0; i < kSlots; ++i) button ("infxon" + String (i + 1), "Input FX " + String::charToString ("ABCD"[i]) + " On/Off");
+    for (int i = 0; i < kSlots; ++i) button ("trfxon" + String (i + 1), "Track FX " + String::charToString ("ABCD"[i]) + " On/Off");
+    button ("tap", "Tap Tempo");
     return l;
 }
 
@@ -31,12 +35,24 @@ LooperProcessor::LooperProcessor()
     output = params.getRawParameterValue ("output");
     fxKnob[0] = params.getRawParameterValue ("infx");
     fxKnob[1] = params.getRawParameterValue ("trfx");
+    auto on = [this] (const juce::String& id, std::function<void()> fire) { triggers.push_back ({ params.getRawParameterValue (id), std::move (fire) }); };
     const std::pair<const char*, Cmd> b[] = { { "play", Cmd::Play }, { "stop", Cmd::Stop }, { "undo", Cmd::Undo }, { "clear", Cmd::Clear } };
     for (auto& x : b) for (int t = 0; t < kTracks; ++t)
-        triggers.push_back ({ params.getRawParameterValue (juce::String (x.first) + juce::String (t + 1)), x.second, t, false });
-    triggers.push_back ({ params.getRawParameterValue ("all"), Cmd::AllStartStop, 0, false });
-    triggers.push_back ({ params.getRawParameterValue ("rhythm"), Cmd::Rhythm, 0, false });
+        on (juce::String (x.first) + juce::String (t + 1), [this, cmd = x.second, t] { engine.postFromAudioThread (cmd, t); });
+    on ("all", [this] { engine.postFromAudioThread (Cmd::AllStartStop, 0); });
+    on ("rhythm", [this] { engine.postFromAudioThread (Cmd::Rhythm, 0); });
+    on ("tap", [this] { tapped = juce::Time::getMillisecondCounterHiRes(); });
+    for (int t = 0; t < kTracks; ++t) on ("fx" + juce::String (t + 1), [this, t] { settings.toggle (trackId (t, T_FX)); });
+    for (int s = 0; s < 2; ++s) for (int i = 0; i < kSlots; ++i)
+        on ((s ? "trfxon" : "infxon") + juce::String (i + 1), [this, s, i] { if (switchFx (s, i)) fxSwitched[s] = true; });
     startTimerHz (20);
+}
+
+void LooperProcessor::timerCallback()
+{
+    engine.refill();
+    for (int s = 0; s < 2; ++s) if (fxSwitched[s].exchange (false)) syncFxKnob (s);
+    if (const double at = tapped.exchange (0); at > 0) tapTempo (at);
 }
 
 void LooperProcessor::prepareToPlay (double rate, int block) { engine.prepare (rate, block); engine.refill(); }
@@ -71,7 +87,7 @@ void LooperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     for (auto& t : triggers)
     {
         const bool now = t.value->load() > 0.5f;
-        if (now && ! t.last && ! baseline) engine.postFromAudioThread (t.cmd, t.track);
+        if (now && ! t.last && ! baseline) t.fire();
         t.last = now;
     }
     for (int s = 0; s < 2; ++s)
@@ -121,10 +137,19 @@ void LooperProcessor::syncFxKnob (int s)
 
 void LooperProcessor::selectFx (int s, int slot) { settings.set (s ? G_TRTARGET : G_INTARGET, (float) slot); syncFxKnob (s); }
 
-bool LooperProcessor::tapTempo()
+bool LooperProcessor::switchFx (int s, int slot)
+{
+    const int b = settings.geti (s ? G_TRBANK : G_INBANK), id = fxId (s, b, slot, F_ON);
+    const bool on = ! settings.on (id);
+    if (on && settings.geti (s ? G_TRMODE : G_INMODE) == 0) for (int i = 0; i < kSlots; ++i) settings.set (fxId (s, b, i, F_ON), 0);
+    settings.set (id, on ? 1.0f : 0.0f);
+    if (on) settings.set (s ? G_TRTARGET : G_INTARGET, (float) slot);
+    return on;
+}
+
+bool LooperProcessor::tapTempo (double now)
 {
     if (engine.tempoLocked.load() || settings.geti (G_SYNCSRC) == 1) { taps.clear(); return false; }
-    const double now = juce::Time::getMillisecondCounterHiRes();
     if (! taps.isEmpty() && now - taps.getLast() > 2000.0) taps.clear();
     taps.add (now);
     if (taps.size() > 5) taps.remove (0);

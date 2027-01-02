@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "Hotkeys.h"
 
 // The whole panel is drawn in one component using a fixed 1680 x 930 design space, scaled to the window.
 class LooperEditor : public juce::AudioProcessorEditor, public juce::TooltipClient, private juce::Timer
@@ -18,6 +19,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool) override;
     juce::String getTooltip() override;
+    juce::PopupMenu menuAt (juce::Point<float> designPosition);     // the right-click menu; empty where there is nothing to link
 
 private:
     enum class Id { Play, Stop, TrackBtn, FxBtn, Fader, InFx, TrFx, InEdit, TrEdit, InKnob, TrKnob, Output,
@@ -28,7 +30,12 @@ private:
 
     void timerCallback() override;
     void layoutTracks();                   // rebuilds the track strips when the number of tracks changes
-    void press (const Control&, bool rightClick);
+    void press (const Control&);
+    void addLinks (juce::PopupMenu&, const juce::String& paramId) const;      // the DAW's own items, such as "Link to controller"
+    int actionFor (const Control&) const;                                     // its Hotkeys action, or -1
+    static juce::String actionName (int action);
+    void learnKey (int action);
+    void stopLearning() { learning = -1; noteUntil = 0; }
     void turn (const Control&, float pixels, float& carry, bool fine);
     void show (Page, int which = 0);
     std::vector<int> pageIds() const;
@@ -54,7 +61,9 @@ private:
     std::vector<Control> controls;
     juce::Image background;
     std::array<Press, 10> presses;         // one per mouse/touch source
-    std::array<bool, 2 * looper::kTracks + 3> keys {};
+    std::array<bool, Hotkeys::Count> keys {};       // which ones are down
+    juce::SharedResourcePointer<Hotkeys> hotkeys;
+    int learning = -1;                     // the action waiting for its new key
     double clearKeyTime[looper::kTracks] {};
     int shown = 0;                         // number of track strips on the panel
     size_t fixedControls = 0;              // controls before the first track strip

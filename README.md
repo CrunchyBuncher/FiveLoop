@@ -30,8 +30,22 @@ The - and + buttons beside the tracks remove and add tracks, from 5 up to 9. The
 Keys for tracks that aren't shown are passed on to the DAW.
 
 Undo is one level per track, toggling between undo and redo, as on the hardware.
-Drag knobs and faders up/down; Shift is fine control; double-click resets. Right-click an FX button to edit it.
-Every fader and button is also a plugin parameter, so a MIDI controller can be linked from the DAW.
+Drag knobs and faders up/down; Shift is fine control; double-click resets. Right-click an FX button and pick **Edit this FX** to change it.
+
+### MIDI controllers
+
+Right-click a fader, knob or button to get the DAW's own menu for it. In FL Studio, pick **Link to controller...** and move the control on your device.
+
+- Undo and clear are in submenus: right-click a track's big button for undo, its square button for clear.
+- A linked button acts each time it goes from off to on, so set your device's buttons to momentary, not toggle.
+- The four small knobs under the screen can't be linked, because what they change depends on the page. Neither can the buttons that only change what the screen shows, or - and +.
+- In a DAW that doesn't offer such a menu, link from its own list of plugin parameters.
+
+### Changing keys
+
+Right-click a button that has a key in the table above, pick **Change key**, then press the new key (Esc cancels).
+If another button had that key, it loses it. The same menu can remove the key or reset all keys.
+Your keys are kept for all projects. Single keys only, no Ctrl or Alt combinations.
 
 ## Timing
 
