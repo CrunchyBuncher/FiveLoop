@@ -44,3 +44,8 @@ target_link_libraries(UiCheck PRIVATE FiveLoop)
 target_include_directories(UiCheck PRIVATE $<TARGET_PROPERTY:FiveLoop,INCLUDE_DIRECTORIES>)
 target_compile_definitions(UiCheck PRIVATE $<TARGET_PROPERTY:FiveLoop,COMPILE_DEFINITIONS>)
 set_target_properties(HostCheck UiCheck PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# Run with: ctest --test-dir build -C Release (build EngineTests, HostCheck and FiveLoop_VST3 first)
+enable_testing()
+add_test(NAME EngineTests COMMAND EngineTests)
+add_test(NAME HostCheck COMMAND HostCheck "${CMAKE_BINARY_DIR}/FiveLoop_artefacts/$<CONFIG>/VST3/FiveLoop.vst3")

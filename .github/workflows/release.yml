@@ -1,0 +1,100 @@
+# Push a tag like v0.3.0 to build, test and zip the plugin for every platform below
+# and put the zips in a draft GitHub release. See "Releasing" in the README.
+# Running it by hand from the Actions tab does the same without making a release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JUCE_VERSION: 9.0.7
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # One entry per platform. The platform name goes into the zip's file name.
+        include:
+          - platform: Windows
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: juce-framework/JUCE
+          ref: ${{ env.JUCE_VERSION }}
+          path: third_party/juce/JUCE
+
+      - name: Read the version and check it matches the tag
+        run: |
+          version=$(sed -nE 's/^project\(FiveLoop VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          test -n "$version" || { echo "::error::No version found in CMakeLists.txt"; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in CMakeLists.txt"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel --target FiveLoop_VST3 EngineTests HostCheck
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Zip
+        run: |
+          mkdir dist
+          cp LICENSE.md build/FiveLoop_artefacts/Release/VST3/
+          cd build/FiveLoop_artefacts/Release/VST3
+          cmake -E tar cf "$GITHUB_WORKSPACE/dist/FiveLoop-$VERSION-${{ matrix.platform }}.zip" --format=zip FiveLoop.vst3 LICENSE.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FiveLoop-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Draft the release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "## What's new"
+            git log --reverse --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME"
+            echo
+            cat .github/release-notes.md
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.zip --draft --verify-tag \
+            --title "FiveLoop ${GITHUB_REF_NAME#v}" --notes-file notes.md

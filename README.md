@@ -54,6 +54,21 @@ Then run `install.ps1` to copy the plugin into the VST3 folder (Windows asks for
 
 Checks: build and run the `EngineTests`, `HostCheck` and `UiCheck` targets.
 
+## Releasing
+
+1. Change the version in `CMakeLists.txt`, then commit and push.
+2. Tag that commit and push the tag:
+
+       git tag v0.3.0
+       git push origin v0.3.0
+
+3. GitHub Actions builds and tests the plugin, then makes a draft [release](https://github.com/CrunchyBuncher/FiveLoop/releases) with the zip attached. Tidy up the "What's new" list and press Publish.
+
+If the tag and the version don't match, or a test fails, no release is made.
+To try a build without releasing, run the **Release** workflow by hand from the Actions tab.
+
+To add a platform, add an entry to the list in `.github/workflows/release.yml` and its install steps to `.github/release-notes.md`.
+
 ## License
 
 Copyright (C) 2026 CrunchyBuncher. Licensed under the GNU Affero General Public License, version 3 (AGPLv3). See [LICENSE.md](LICENSE.md).
